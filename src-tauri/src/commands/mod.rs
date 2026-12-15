@@ -29,7 +29,7 @@ where
         .await
         .map_err(|error| {
             tracing::error!(%error, "blocking task failed");
-            IpcError::new(ErrorCode::Internal, "internal task failed")
+            IpcError::new(ErrorCode::Internal, "Внутренняя ошибка выполнения команды")
         })?
 }
 
@@ -107,9 +107,12 @@ async fn pick_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, Ip
     dialog.pick_folder(move |picked| {
         let _ = reply.send(picked);
     });
-    let picked = response
-        .await
-        .map_err(|_| IpcError::new(ErrorCode::DialogFailed, "folder dialog closed unexpectedly"))?;
+    let picked = response.await.map_err(|_| {
+        IpcError::new(
+            ErrorCode::DialogFailed,
+            "Диалог выбора папки неожиданно закрылся",
+        )
+    })?;
     picked
         .map(|path| {
             path.into_path()

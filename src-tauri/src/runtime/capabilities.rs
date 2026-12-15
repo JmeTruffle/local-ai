@@ -41,12 +41,12 @@ impl Capabilities {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProbeError {
-    #[error("cannot run {what}: {source}")]
+    #[error("Не удалось выполнить {what}: {source}")]
     Run {
         what: &'static str,
         source: CaptureError,
     },
-    #[error("{what} printed no recognisable output")]
+    #[error("{what}: вывод не распознан")]
     Unrecognised { what: &'static str },
 }
 

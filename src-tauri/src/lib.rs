@@ -46,7 +46,7 @@ fn open_state(data_dir: Result<std::path::PathBuf, tauri::Error>) -> AppState {
                 data_dir: None,
                 storage: StorageState::Unavailable {
                     database_path: None,
-                    reason: format!("cannot resolve application data directory: {error}"),
+                    reason: format!("Не удалось определить папку данных приложения: {error}"),
                 },
             };
         }

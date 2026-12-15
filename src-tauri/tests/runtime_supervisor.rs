@@ -39,6 +39,21 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// Minimal GGUF v3 header carrying only `general.architecture`.
+fn gguf(arch: &str) -> Vec<u8> {
+    let mut out = b"GGUF".to_vec();
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    out.extend_from_slice(&0_u64.to_le_bytes());
+    out.extend_from_slice(&1_u64.to_le_bytes());
+    let key = "general.architecture";
+    out.extend_from_slice(&(key.len() as u64).to_le_bytes());
+    out.extend_from_slice(key.as_bytes());
+    out.extend_from_slice(&8_u32.to_le_bytes());
+    out.extend_from_slice(&(arch.len() as u64).to_le_bytes());
+    out.extend_from_slice(arch.as_bytes());
+    out
+}
+
 fn fixture(behavior: &str) -> Fixture {
     let dir = tempfile::tempdir().expect("tmp");
     let root = dir.path().join("Bonsai demo Модели");
@@ -49,8 +64,17 @@ fn fixture(behavior: &str) -> Fixture {
     std::fs::copy(FAKE, cuda.join("llama-server.exe")).expect("copy fake");
     std::fs::write(cuda.join("llama-server-impl.dll"), b"dll").expect("dll");
     std::fs::write(cuda.join("fake-behavior.txt"), behavior).expect("behavior");
-    std::fs::write(models.join("Bonsai-27B-PTQ1_0-mtp.gguf"), b"GGUF-model").expect("model");
-    std::fs::write(models.join("mmproj-Q8_0.gguf"), b"GGUF-proj").expect("mmproj");
+    // Same names as the owner's real install.
+    std::fs::write(
+        models.join("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"),
+        gguf("qwen35"),
+    )
+    .expect("model");
+    std::fs::write(
+        models.join("Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"),
+        gguf("clip"),
+    )
+    .expect("mmproj");
     let work_dir = dir.path().join("data");
     std::fs::create_dir_all(&work_dir).expect("work dir");
     let logs_dir = work_dir.join("logs");

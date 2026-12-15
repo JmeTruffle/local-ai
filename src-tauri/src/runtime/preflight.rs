@@ -74,22 +74,22 @@ pub async fn check_system(
                 report.external_server_port = Some(port);
                 report.blockers.push(Issue {
                     code: IssueCode::ExternalServer,
-                    message: format!("port {port} is used by a running server: {who}"),
+                    message: format!("Порт {port} занят работающим сервером: {who}"),
                 });
             } else {
                 report.blockers.push(Issue {
                     code: IssueCode::PortBusy,
-                    message: format!("port {port} is busy: {who}"),
+                    message: format!("Порт {port} занят: {who}"),
                 });
             }
         }
         Ok(Err(error)) => report.blockers.push(Issue {
             code: IssueCode::PortCheckFailed,
-            message: format!("cannot list listening ports: {error}"),
+            message: format!("Не удалось получить список занятых портов: {error}"),
         }),
         Err(error) => report.blockers.push(Issue {
             code: IssueCode::PortCheckFailed,
-            message: format!("port check failed: {error}"),
+            message: format!("Проверка порта не выполнена: {error}"),
         }),
     }
 
@@ -107,7 +107,7 @@ pub async fn check_system(
                 report.blockers.push(Issue {
                     code: IssueCode::ForeignLlamaServer,
                     message: format!(
-                        "llama-server not started by this app is running: PID {} {}",
+                        "Работает llama-server, запущенный не этим приложением: PID {} {}",
                         server.pid, server.path
                     ),
                 });
@@ -115,7 +115,7 @@ pub async fn check_system(
         }
         None => report.blockers.push(Issue {
             code: IssueCode::PortCheckFailed,
-            message: "cannot list running processes".to_owned(),
+            message: "Не удалось получить список процессов".to_owned(),
         }),
     }
 }
@@ -132,7 +132,7 @@ pub async fn check_memory(model_bytes: u64, report: &mut PreflightReport) {
         report.warnings.push(Issue {
             code: IssueCode::LowRam,
             message: format!(
-                "only {} of RAM available (recommended at least {})",
+                "Свободно только {} RAM (рекомендуется не меньше {})",
                 gib(available),
                 gib(MIN_AVAILABLE_RAM)
             ),
@@ -144,7 +144,7 @@ pub async fn check_memory(model_bytes: u64, report: &mut PreflightReport) {
         report.warnings.push(Issue {
             code: IssueCode::LowVram,
             message: format!(
-                "free VRAM {} is less than the model file {}",
+                "Свободной VRAM {} меньше размера файла модели {}",
                 gib(free),
                 gib(model_bytes)
             ),

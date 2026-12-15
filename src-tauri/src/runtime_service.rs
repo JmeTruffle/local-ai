@@ -121,7 +121,7 @@ pub fn set_active_profile(state: &AppState, raw_id: &str) -> Result<RuntimeSetti
         let shown: String = raw_id.chars().take(32).collect();
         return Err(IpcError::new(
             ErrorCode::InvalidArgument,
-            format!("unknown profile {shown:?}"),
+            format!("Неизвестный профиль {shown:?}"),
         ));
     }
     storage
@@ -152,7 +152,7 @@ pub fn set_logs_dir(state: &AppState, folder: Option<&Path>) -> Result<RuntimeSe
     let invalid = |message: String| IpcError::new(ErrorCode::InvalidArgument, message);
     let folder = install::canonical(folder).map_err(|e| invalid(e.to_string()))?;
     if !folder.is_dir() {
-        return Err(invalid(format!("{} is not a folder", folder.display())));
+        return Err(invalid(format!("{} — не папка", folder.display())));
     }
     let install_root = storage
         .with_conn(|conn| settings::get_value(conn, INSTALL_DIR_KEY))
@@ -160,13 +160,13 @@ pub fn set_logs_dir(state: &AppState, folder: Option<&Path>) -> Result<RuntimeSe
         .and_then(|root| install::canonical(Path::new(&root)).ok());
     if install_root.is_some_and(|root| folder.starts_with(root)) {
         return Err(invalid(
-            "the logs folder must not be inside the Bonsai install".to_owned(),
+            "Папка журналов не может находиться внутри установки Bonsai".to_owned(),
         ));
     }
     let probe = folder.join(WRITE_PROBE_FILE);
     std::fs::write(&probe, b"")
         .and_then(|()| std::fs::remove_file(&probe))
-        .map_err(|e| invalid(format!("{} is not writable: {e}", folder.display())))?;
+        .map_err(|e| invalid(format!("Нет права записи в {}: {e}", folder.display())))?;
     let text = install::display(&folder);
     storage
         .with_conn(|conn| settings::set_value(conn, LOGS_DIR_KEY, &text))
@@ -183,7 +183,7 @@ pub fn start_request(
     let work_dir = state.data_dir.clone().ok_or_else(|| {
         IpcError::new(
             ErrorCode::StorageUnavailable,
-            "application data folder is unknown",
+            "Папка данных приложения не определена",
         )
     })?;
     let (install_dir, active, logs_dir) = storage
@@ -198,7 +198,7 @@ pub fn start_request(
     let install_root = install_dir.ok_or_else(|| {
         IpcError::new(
             ErrorCode::InstallNotSelected,
-            "Bonsai install folder is not selected",
+            "Не выбрана папка установки Bonsai",
         )
     })?;
     let id = active.unwrap_or_else(|| DEFAULT_PROFILE_ID.to_owned());
@@ -208,7 +208,7 @@ pub fn start_request(
         .ok_or_else(|| {
             IpcError::new(
                 ErrorCode::InvalidArgument,
-                format!("unknown profile {id:?}"),
+                format!("Неизвестный профиль {id:?}"),
             )
         })?;
     let logs_dir = logs_dir
@@ -239,7 +239,7 @@ pub fn active_port(state: &AppState) -> Result<u16, IpcError> {
                 .with_conn(|conn| profiles::get(conn, DEFAULT_PROFILE_ID))
                 .map_err(storage_error)?
                 .map(|p| p.port)
-                .ok_or_else(|| IpcError::new(ErrorCode::Internal, "no profiles"))
+                .ok_or_else(|| IpcError::new(ErrorCode::Internal, "В базе нет профилей модели"))
         })
 }
 

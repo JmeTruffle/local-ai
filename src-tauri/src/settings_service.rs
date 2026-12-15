@@ -30,7 +30,7 @@ pub fn set_theme(state: &AppState, raw: &str) -> Result<Theme, IpcError> {
         let shown: String = raw.chars().take(32).collect();
         IpcError::new(
             ErrorCode::InvalidArgument,
-            format!("unsupported theme {shown:?}"),
+            format!("Неподдерживаемая тема {shown:?}"),
         )
     })?;
     let storage = state.storage().ok_or_else(unavailable)?;
@@ -61,7 +61,7 @@ mod tests {
         assert_eq!(error.code, ErrorCode::InvalidArgument);
         let long = "x".repeat(10_000);
         let error = set_theme(&state, &long).expect_err("must fail");
-        assert!(error.message.len() < 64, "{}", error.message.len());
+        assert!(error.message.chars().count() < 64, "{}", error.message);
         assert_eq!(get(&state).expect("get").theme, Theme::System);
     }
 

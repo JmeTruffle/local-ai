@@ -157,19 +157,19 @@ pub struct RuntimeSnapshot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CommandError {
-    #[error("the runtime is already starting or running")]
+    #[error("Модель уже запускается или работает")]
     AlreadyRunning,
-    #[error("the runtime is stopping")]
+    #[error("Модель останавливается, дождитесь завершения")]
     Busy,
-    #[error("the previous runtime process has not exited yet")]
+    #[error("Предыдущий процесс сервера ещё не завершился")]
     PreviousProcessRunning,
-    #[error("connected to an external server; disconnect first")]
+    #[error("Подключён внешний сервер, сначала отключитесь от него")]
     ExternalConnected,
-    #[error("not connected to an external server")]
+    #[error("Внешний сервер не подключён")]
     NotExternal,
-    #[error("the application is shutting down")]
+    #[error("Приложение завершает работу")]
     ShuttingDown,
-    #[error("the runtime supervisor is not available")]
+    #[error("Управление сервером недоступно")]
     Unavailable,
 }
 
@@ -196,7 +196,7 @@ impl Supervisor {
     /// Starts the actor on the Tauri async runtime. `emit` receives every
     /// state change.
     pub fn spawn(config: SupervisorConfig, emit: EmitFn) -> Result<Self, String> {
-        let http = LocalHttp::new().map_err(|e| format!("cannot create HTTP client: {e}"))?;
+        let http = LocalHttp::new().map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
         let (commands, command_rx) = mpsc::channel(32);
         let (events, event_rx) = mpsc::unbounded_channel();
         let tail = Arc::new(LogTail::default());
@@ -626,7 +626,7 @@ impl Actor {
                     self.phase = Phase::Failed(Failure::new(
                         FailureCode::TerminationUnconfirmed,
                         format!(
-                            "process exit not confirmed within {:?}; it stays under control and a new start is refused",
+                            "Завершение процесса не подтверждено за {:?}; процесс остаётся под контролем приложения, новый запуск заблокирован",
                             self.config.stop_timeout
                         ),
                     ));
@@ -694,7 +694,7 @@ impl Actor {
             Err(error) => {
                 self.phase = Phase::Failed(Failure::new(
                     FailureCode::SpawnFailed,
-                    format!("cannot start {}: {error}", spec.program.display()),
+                    format!("Не удалось запустить {}: {error}", spec.program.display()),
                 ));
                 return;
             }
@@ -717,7 +717,7 @@ impl Actor {
         }) else {
             self.phase = Phase::Failed(Failure::new(
                 FailureCode::SpawnFailed,
-                "process exited before it could be tracked",
+                "Процесс завершился до того, как приложение взяло его под контроль",
             ));
             return;
         };
@@ -740,22 +740,22 @@ impl Actor {
         self.owned = None;
         let output = self.tail.last(5).join("\n");
         let detail = if output.is_empty() {
-            format!("exit status {status}")
+            format!("код завершения {status}")
         } else {
-            format!("exit status {status}; last output:\n{output}")
+            format!("код завершения {status}; последний вывод:\n{output}")
         };
         match &self.phase {
             Phase::Loading { .. } => {
                 self.abort_task();
                 self.phase = Phase::Failed(Failure::new(
                     FailureCode::StartupExited,
-                    format!("server exited while loading the model: {detail}"),
+                    format!("Сервер завершился во время загрузки модели: {detail}"),
                 ));
             }
             Phase::Ready { .. } => {
                 self.phase = Phase::Failed(Failure::new(
                     FailureCode::ProcessExited,
-                    format!("server exited unexpectedly: {detail}"),
+                    format!("Сервер неожиданно завершился: {detail}"),
                 ));
             }
             Phase::Stopping if self.idle() => self.phase = Phase::Stopped,
@@ -807,7 +807,7 @@ impl PrepareOutcome {
 }
 
 fn cancelled() -> Failure {
-    Failure::new(FailureCode::Cancelled, "start cancelled")
+    Failure::new(FailureCode::Cancelled, "Запуск отменён")
 }
 
 /// Re-validates the install, checks the build, the port, foreign servers and
@@ -874,7 +874,7 @@ async fn prepare(
             result: Err(Failure::new(
                 FailureCode::UnsupportedBuild,
                 format!(
-                    "the installed build does not support: {}",
+                    "Установленная сборка llama-server не поддерживает: {}",
                     missing.join(", ")
                 ),
             )),
@@ -911,7 +911,7 @@ async fn prepare(
         Err(error) => {
             return PrepareOutcome::failed(Failure::new(
                 FailureCode::Internal,
-                format!("cannot generate API key: {error}"),
+                format!("Не удалось создать ключ API: {error}"),
             ));
         }
     };
@@ -986,7 +986,7 @@ async fn wait_ready(
     let timeout = || {
         Failure::new(
             FailureCode::StartupTimeout,
-            format!("server not ready within {:?}", config.startup_timeout),
+            format!("Сервер не стал готов за {:?}", config.startup_timeout),
         )
     };
     let leader = loop {
@@ -1008,7 +1008,9 @@ async fn wait_ready(
             Ok(PortOwner::Foreign(who)) => {
                 return Err(Failure::new(
                     FailureCode::PortTakenByForeign,
-                    format!("port {port} is held by a process not started by this app: {who}"),
+                    format!(
+                        "Порт {port} занят процессом, который запущен не этим приложением: {who}"
+                    ),
                 ));
             }
             Ok(PortOwner::Owned) => {
@@ -1038,12 +1040,12 @@ async fn verify_server(
     let anonymous = http
         .get(port, "/props", None, None, http::PROPS_MAX_BYTES)
         .await
-        .map_err(|e| request_failed("GET /props without key failed", e))?;
+        .map_err(|e| request_failed("Запрос GET /props без ключа не выполнен", e))?;
     if !matches!(anonymous.status, 401 | 403) {
         return Err(Failure::new(
             FailureCode::AuthNotEnforced,
             format!(
-                "the server answered GET /props without the API key with status {}; it is stopped",
+                "Сервер ответил на GET /props без ключа API со статусом {}; сервер остановлен",
                 anonymous.status
             ),
         ));
@@ -1057,11 +1059,11 @@ async fn verify_server(
             http::PROPS_MAX_BYTES,
         )
         .await
-        .map_err(|e| request_failed("GET /props with key failed", e))?;
+        .map_err(|e| request_failed("Запрос GET /props с ключом не выполнен", e))?;
     if props.status != 200 {
         return Err(Failure::new(
             FailureCode::IdentityMismatch,
-            format!("the server rejected the API key (status {})", props.status),
+            format!("Сервер отклонил ключ API (статус {})", props.status),
         ));
     }
     let json: serde_json::Value = serde_json::from_slice(&props.body).unwrap_or_default();
@@ -1072,7 +1074,7 @@ async fn verify_server(
     if model_path_matches == Some(false) {
         return Err(Failure::new(
             FailureCode::IdentityMismatch,
-            "the server reports a different model than the profile",
+            "Сервер сообщает другую модель, чем указана в профиле",
         ));
     }
     let ctx_size = json

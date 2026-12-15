@@ -24,11 +24,11 @@ pub struct Response {
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
-    #[error("request failed: {0}")]
+    #[error("запрос не выполнен: {0}")]
     Request(#[from] reqwest::Error),
-    #[error("response larger than {0} bytes")]
+    #[error("ответ больше {0} байт")]
     TooLarge(usize),
-    #[error("invalid header value")]
+    #[error("недопустимое значение заголовка")]
     InvalidHeader,
 }
 

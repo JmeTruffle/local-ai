@@ -28,7 +28,7 @@
   },
   "error": {
     "code": "INVALID_ARGUMENT",
-    "message": "unsupported theme \"purple\""
+    "message": "Неподдерживаемая тема \"purple\""
   },
   "runtimeOverview": {
     "settings": {
@@ -112,6 +112,6 @@
   },
   "runtimeError": {
     "code": "PREVIOUS_PROCESS_RUNNING",
-    "message": "the previous runtime process has not exited yet"
+    "message": "Предыдущий процесс сервера ещё не завершился"
   }
 }

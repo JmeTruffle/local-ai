@@ -76,11 +76,11 @@ pub fn spawn(
 pub enum CaptureError {
     #[error("{0}")]
     Spawn(std::io::Error),
-    #[error("did not finish within {0:?}")]
+    #[error("не завершился за {0:?}")]
     Timeout(Duration),
-    #[error("cancelled")]
+    #[error("отменено")]
     Cancelled,
-    #[error("output exceeds {0} bytes")]
+    #[error("вывод больше {0} байт")]
     TooLarge(usize),
     #[error("{0}")]
     Io(std::io::Error),
@@ -256,7 +256,7 @@ pub fn own(
         };
         let text = match status {
             Ok(status) => status.to_string(),
-            Err(error) => format!("wait failed: {error}"),
+            Err(error) => format!("ожидание завершения не выполнено: {error}"),
         };
         on_exit(text);
     });

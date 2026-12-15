@@ -14,27 +14,27 @@ pub const DATABASE_FILE_NAME: &str = "local-ai.sqlite3";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("cannot create data directory {path}: {source}")]
+    #[error("Не удалось создать папку данных {path}: {source}")]
     CreateDir {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("sqlite error: {0}")]
+    #[error("ошибка SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("migration to schema version {version} failed: {source}")]
+    #[error("Не выполнена миграция базы данных на версию схемы {version}: {source}")]
     Migration {
         version: u32,
         source: rusqlite::Error,
     },
-    #[error("database schema version {found} is newer than supported version {supported}")]
+    #[error("Версия схемы базы данных {found} новее поддерживаемой {supported}")]
     NewerSchema { found: u32, supported: u32 },
-    #[error("database reports an invalid schema version {0}")]
+    #[error("База данных сообщает недопустимую версию схемы {0}")]
     InvalidSchemaVersion(i64),
-    #[error("stored setting {key} has an unsupported value {value:?}")]
+    #[error("Сохранённая настройка {key} имеет неподдерживаемое значение {value:?}")]
     InvalidStoredValue { key: &'static str, value: String },
-    #[error("database lock is poisoned after an earlier failure")]
+    #[error("База данных заблокирована после предыдущего сбоя")]
     Poisoned,
-    #[error("cannot back up the database to {path} before migrating: {source}")]
+    #[error("Не удалось создать резервную копию базы данных {path} перед миграцией: {source}")]
     Backup {
         path: PathBuf,
         source: rusqlite::Error,
