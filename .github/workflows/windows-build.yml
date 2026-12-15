@@ -90,6 +90,8 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'signature from a foreign key or the test key accepted' }
           Remove-Item -Recurse -Force $keys, "$setup.sig"
           Write-Output 'signing mechanism checks passed'
+          # The expected refusals above leave a non-zero $LASTEXITCODE behind.
+          exit 0
       - name: Installer keeps data next to the app (install, update, run, uninstall)
         shell: pwsh
         timeout-minutes: 10
