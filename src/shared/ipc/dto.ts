@@ -23,7 +23,23 @@ export type AppInfo = {
 };
 
 /** Codes produced by the Rust core. */
-export type BackendErrorCode = "INVALID_ARGUMENT" | "STORAGE_UNAVAILABLE" | "STORAGE_FAILURE" | "INTERNAL";
+export const BACKEND_ERROR_CODES = [
+  "INVALID_ARGUMENT",
+  "STORAGE_UNAVAILABLE",
+  "STORAGE_FAILURE",
+  "INSTALL_NOT_SELECTED",
+  "INSTALL_INVALID",
+  "ALREADY_RUNNING",
+  "BUSY",
+  "PREVIOUS_PROCESS_RUNNING",
+  "EXTERNAL_CONNECTED",
+  "NOT_EXTERNAL",
+  "SHUTTING_DOWN",
+  "SUPERVISOR_UNAVAILABLE",
+  "DIALOG_FAILED",
+  "INTERNAL",
+] as const;
+export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];
 
 /** Codes produced on the frontend when IPC itself fails or returns bad data. */
 export type FrontendErrorCode = "IPC_FAILURE" | "INVALID_RESPONSE";
@@ -31,13 +47,6 @@ export type FrontendErrorCode = "IPC_FAILURE" | "INVALID_RESPONSE";
 export type IpcError = { code: BackendErrorCode | FrontendErrorCode; message: string };
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: IpcError };
-
-const BACKEND_ERROR_CODES = [
-  "INVALID_ARGUMENT",
-  "STORAGE_UNAVAILABLE",
-  "STORAGE_FAILURE",
-  "INTERNAL",
-] as const satisfies readonly BackendErrorCode[];
 
 function isBackendErrorCode(value: unknown): value is BackendErrorCode {
   return typeof value === "string" && (BACKEND_ERROR_CODES as readonly string[]).includes(value);

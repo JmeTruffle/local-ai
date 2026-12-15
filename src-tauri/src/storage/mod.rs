@@ -1,6 +1,7 @@
 //! SQLite storage owned by the Rust core. The WebView never sees SQL.
 
 pub mod migrations;
+pub mod profiles;
 pub mod settings;
 
 use std::path::{Path, PathBuf};
@@ -33,6 +34,11 @@ pub enum StorageError {
     InvalidStoredValue { key: &'static str, value: String },
     #[error("database lock is poisoned after an earlier failure")]
     Poisoned,
+    #[error("cannot back up the database to {path} before migrating: {source}")]
+    Backup {
+        path: PathBuf,
+        source: rusqlite::Error,
+    },
 }
 
 /// An open, fully migrated database.
@@ -67,6 +73,9 @@ impl Storage {
                 supported: migrations::LATEST_VERSION,
             });
         }
+        if (1..migrations::LATEST_VERSION).contains(&found) {
+            backup_before_migration(&conn, path, found)?;
+        }
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -95,6 +104,37 @@ impl Storage {
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         f(&conn)
     }
+}
+
+/// Writes a consistent copy of an existing database before it is migrated
+/// (`local-ai.sqlite3.v{N}.bak`, or with a timestamp if that name is taken).
+/// If the copy cannot be made, the migration does not run and the original
+/// file is left as it was.
+fn backup_before_migration(
+    conn: &Connection,
+    path: &Path,
+    version: u32,
+) -> Result<PathBuf, StorageError> {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| DATABASE_FILE_NAME.to_owned());
+    let mut target = path.with_file_name(format!("{file_name}.v{version}.bak"));
+    if target.exists() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
+        target = path.with_file_name(format!("{file_name}.v{version}.{stamp}.bak"));
+    }
+    let target_text = target.to_string_lossy().into_owned();
+    conn.execute("VACUUM INTO ?1", [&target_text])
+        .map_err(|source| StorageError::Backup {
+            path: target.clone(),
+            source,
+        })?;
+    tracing::info!(backup = %target.display(), version, "database backed up before migration");
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -165,6 +205,75 @@ mod tests {
             !dir.path()
                 .join(format!("{DATABASE_FILE_NAME}-wal"))
                 .exists()
+        );
+    }
+
+    /// Creates a database exactly as v0.1.0 left it: schema 1 with a theme.
+    fn version_one_database(path: &Path) {
+        let conn = Connection::open(path).expect("create");
+        conn.execute_batch(include_str!("../../migrations/0001_init.sql"))
+            .expect("schema 1");
+        conn.pragma_update(None, "user_version", 1)
+            .expect("version");
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .expect("wal");
+        settings::save_theme(&conn, Theme::Light).expect("theme");
+    }
+
+    #[test]
+    fn upgrade_from_v1_backs_up_then_migrates_and_keeps_settings() {
+        let dir = temp_dir();
+        let path = dir.path().join(DATABASE_FILE_NAME);
+        version_one_database(&path);
+        let storage = Storage::open(&path).expect("open");
+        assert_eq!(storage.schema_version(), migrations::LATEST_VERSION);
+        let loaded = storage.with_conn(settings::load).expect("load");
+        assert_eq!(loaded.theme, Theme::Light);
+
+        let backup = dir.path().join(format!("{DATABASE_FILE_NAME}.v1.bak"));
+        let copy = Connection::open(&backup).expect("open backup");
+        assert_eq!(migrations::current_version(&copy).expect("version"), 1);
+        let theme: String = copy
+            .query_row("SELECT value FROM settings WHERE key = 'theme'", [], |r| {
+                r.get(0)
+            })
+            .expect("theme in backup");
+        assert_eq!(theme, "light");
+    }
+
+    #[test]
+    fn existing_backup_is_not_overwritten() {
+        let dir = temp_dir();
+        let path = dir.path().join(DATABASE_FILE_NAME);
+        version_one_database(&path);
+        let first = dir.path().join(format!("{DATABASE_FILE_NAME}.v1.bak"));
+        std::fs::write(&first, b"older backup").expect("write");
+        Storage::open(&path).expect("open");
+        assert_eq!(std::fs::read(&first).expect("read"), b"older backup");
+        let backups = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count();
+        assert_eq!(backups, 2);
+    }
+
+    #[test]
+    fn backup_failure_is_reported_without_touching_the_database() {
+        let dir = temp_dir();
+        let path = dir.path().join(DATABASE_FILE_NAME);
+        version_one_database(&path);
+        let before = std::fs::read(&path).expect("read");
+        let conn = Connection::open(&path).expect("open");
+        // The parent folder of the target does not exist, so VACUUM INTO fails.
+        let target = dir.path().join("missing").join(DATABASE_FILE_NAME);
+        let error = backup_before_migration(&conn, &target, 1).expect_err("must fail");
+        assert!(matches!(error, StorageError::Backup { .. }), "{error:?}");
+        drop(conn);
+        assert_eq!(std::fs::read(&path).expect("read"), before);
+        assert_eq!(
+            migrations::current_version(&Connection::open(&path).expect("open")).expect("v"),
+            1
         );
     }
 

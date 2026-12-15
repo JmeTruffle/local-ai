@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-log-tail"
+description = "Enables the runtime_log_tail command without any pre-configured scope."
+commands.allow = ["runtime_log_tail"]
+
+[[permission]]
+identifier = "deny-runtime-log-tail"
+description = "Denies the runtime_log_tail command without any pre-configured scope."
+commands.deny = ["runtime_log_tail"]

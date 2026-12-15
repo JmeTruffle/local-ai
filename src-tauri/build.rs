@@ -1,6 +1,21 @@
 /// IPC commands exposed to the WebView. Listing them here makes Tauri generate
 /// `allow-*` permissions, so a command is callable only if a capability grants it.
-const COMMANDS: &[&str] = &["get_app_info", "get_settings", "set_theme"];
+const COMMANDS: &[&str] = &[
+    "get_app_info",
+    "get_settings",
+    "set_theme",
+    "runtime_overview",
+    "runtime_select_install",
+    "runtime_set_profile",
+    "runtime_set_autostart",
+    "runtime_select_logs_dir",
+    "runtime_reset_logs_dir",
+    "runtime_start",
+    "runtime_stop",
+    "runtime_connect_external",
+    "runtime_disconnect",
+    "runtime_log_tail",
+];
 
 fn main() {
     let attributes = tauri_build::Attributes::new()

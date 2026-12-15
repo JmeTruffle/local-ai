@@ -1,11 +1,12 @@
 [package]
 name = "local-ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local AI desktop application"
 authors = ["JmeTruffle"]
 edition = "2024"
 rust-version = "1.95"
 publish = false
+default-run = "local-ai"
 
 [lib]
 # Separate lib name avoids a bin/lib name clash on Windows (rust-lang/cargo#8519).
@@ -23,9 +24,34 @@ thiserror = "2.0.21"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "ansi"] }
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-dialog = "=2.9.0"
+tokio = { version = "1.54.2", features = ["process", "time", "sync", "io-util", "macros", "rt"] }
+process-wrap = { version = "=11.1.0", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags", "process-group"] }
+# No TLS, no system proxy: the client only talks to 127.0.0.1.
+reqwest = { version = "=0.13.5", default-features = false }
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+listeners = "=0.6.1"
+nvml-wrapper = "=0.13.0"
+getrandom = "=0.4.4"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+
+[features]
+# Builds the test-only fake llama-server used by integration tests. Never enabled for release builds.
+fake-server = []
+
+[[bin]]
+name = "local-ai"
+path = "src/main.rs"
+
+[[bin]]
+name = "fake-llama-server"
+path = "tests/support/fake_llama_server.rs"
+required-features = ["fake-server"]
+test = false
 
 [lints.rust]
 unsafe_code = "forbid"

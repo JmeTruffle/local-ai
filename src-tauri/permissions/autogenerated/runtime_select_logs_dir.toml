@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-select-logs-dir"
+description = "Enables the runtime_select_logs_dir command without any pre-configured scope."
+commands.allow = ["runtime_select_logs_dir"]
+
+[[permission]]
+identifier = "deny-runtime-select-logs-dir"
+description = "Denies the runtime_select_logs_dir command without any pre-configured scope."
+commands.deny = ["runtime_select_logs_dir"]

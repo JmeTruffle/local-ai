@@ -58,20 +58,78 @@ pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
 }
 
 pub fn save_theme(conn: &Connection, theme: Theme) -> Result<(), StorageError> {
+    set_value(conn, THEME_KEY, theme.as_str())
+}
+
+pub const INSTALL_DIR_KEY: &str = "runtime.install_dir";
+pub const ACTIVE_PROFILE_KEY: &str = "runtime.active_profile";
+pub const AUTOSTART_KEY: &str = "runtime.autostart";
+pub const LOGS_DIR_KEY: &str = "storage.logs_dir";
+
+pub fn get_value(conn: &Connection, key: &str) -> Result<Option<String>, StorageError> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn set_value(conn: &Connection, key: &str, value: &str) -> Result<(), StorageError> {
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET
              value = excluded.value,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-        params![THEME_KEY, theme.as_str()],
+        params![key, value],
     )?;
     Ok(())
+}
+
+pub fn delete_value(conn: &Connection, key: &str) -> Result<(), StorageError> {
+    conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+    Ok(())
+}
+
+/// Auto-start is off unless explicitly stored as "true".
+pub fn autostart(conn: &Connection) -> Result<bool, StorageError> {
+    match get_value(conn, AUTOSTART_KEY)?.as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(other) => Err(StorageError::InvalidStoredValue {
+            key: AUTOSTART_KEY,
+            value: other.to_owned(),
+        }),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::storage::migrations;
+
+    #[test]
+    fn autostart_defaults_to_off_and_rejects_garbage() {
+        let conn = memory_db();
+        assert!(!autostart(&conn).expect("default"));
+        set_value(&conn, AUTOSTART_KEY, "true").expect("set");
+        assert!(autostart(&conn).expect("on"));
+        set_value(&conn, AUTOSTART_KEY, "yes").expect("set");
+        assert!(autostart(&conn).is_err());
+    }
+
+    #[test]
+    fn values_round_trip_and_delete() {
+        let conn = memory_db();
+        set_value(&conn, INSTALL_DIR_KEY, r"Z:\LocalAI\Bonsai-demo").expect("set");
+        assert_eq!(
+            get_value(&conn, INSTALL_DIR_KEY).expect("get").as_deref(),
+            Some(r"Z:\LocalAI\Bonsai-demo")
+        );
+        delete_value(&conn, INSTALL_DIR_KEY).expect("delete");
+        assert_eq!(get_value(&conn, INSTALL_DIR_KEY).expect("get"), None);
+    }
 
     fn memory_db() -> Connection {
         let mut conn = Connection::open_in_memory().expect("memory db");

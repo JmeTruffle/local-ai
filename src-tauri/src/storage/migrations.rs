@@ -4,7 +4,10 @@ use super::StorageError;
 
 /// Ordered schema migrations. The index + 1 is the schema version stored in
 /// `PRAGMA user_version`. Existing entries must never be edited once released.
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_runtime.sql"),
+];
 
 /// Schema version this build of the application expects.
 pub const LATEST_VERSION: u32 = MIGRATIONS.len() as u32;
