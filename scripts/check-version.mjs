@@ -6,7 +6,8 @@
 //   node scripts/check-version.mjs --notes F  -> also writes the CHANGELOG section to F
 import { readFileSync, writeFileSync } from "node:fs";
 
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+// Windows checkouts may have CRLF line endings.
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const fail = (message) => {
   console.error(`check-version: ${message}`);
   process.exit(1);
