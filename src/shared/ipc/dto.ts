@@ -37,6 +37,8 @@ export const BACKEND_ERROR_CODES = [
   "SHUTTING_DOWN",
   "SUPERVISOR_UNAVAILABLE",
   "DIALOG_FAILED",
+  "UPDATE_IN_PROGRESS",
+  "UPDATER_UNAVAILABLE",
   "INTERNAL",
 ] as const;
 export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];

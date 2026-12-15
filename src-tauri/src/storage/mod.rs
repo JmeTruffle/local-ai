@@ -33,6 +33,8 @@ pub enum StorageError {
     InvalidStoredValue { key: &'static str, value: String },
     #[error("База данных заблокирована после предыдущего сбоя")]
     Poisoned,
+    #[error("База данных закрыта для установки обновления; перезапустите приложение")]
+    Closed,
     #[error("Не удалось создать папку резервных копий {path}: {source}")]
     BackupFolder {
         path: PathBuf,
@@ -50,7 +52,8 @@ pub enum StorageError {
 pub struct Storage {
     path: PathBuf,
     schema_version: u32,
-    conn: Mutex<Connection>,
+    /// `None` once closed before an update is installed.
+    conn: Mutex<Option<Connection>>,
 }
 
 impl Storage {
@@ -96,7 +99,7 @@ impl Storage {
         Ok(Self {
             path: path.to_path_buf(),
             schema_version,
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
         })
     }
 
@@ -115,7 +118,42 @@ impl Storage {
         f: impl FnOnce(&Connection) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        f(&conn)
+        f(conn.as_ref().ok_or(StorageError::Closed)?)
+    }
+
+    /// Writes the WAL back into the database file and closes the connection,
+    /// so the installer replaces program files while no database file is in
+    /// use. Later calls get [`StorageError::Closed`]; only a restart reopens.
+    /// If the connection refuses to close it is kept open and the error is
+    /// returned, so the caller can stay in a working state.
+    pub fn close(&self) -> Result<(), StorageError> {
+        let mut slot = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let Some(conn) = slot.take() else {
+            return Ok(());
+        };
+        let result = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(StorageError::from)
+            .and_then(|busy| {
+                if busy == 0 {
+                    Ok(())
+                } else {
+                    Err(StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("checkpoint was blocked".into()),
+                    )))
+                }
+            });
+        if let Err(error) = result {
+            *slot = Some(conn);
+            return Err(error);
+        }
+        conn.close().map_err(|(conn, error)| {
+            *slot = Some(conn);
+            StorageError::from(error)
+        })
     }
 }
 
@@ -330,5 +368,25 @@ mod tests {
             )
             .expect("columns");
         assert_eq!(columns, 1, "existing user table must stay as it was");
+    }
+
+    #[test]
+    fn close_checkpoints_and_refuses_further_use() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Storage::open_in(dir.path()).expect("open");
+        storage
+            .with_conn(|conn| settings::save_theme(conn, settings::Theme::Dark))
+            .expect("write");
+        storage.close().expect("close");
+        storage.close().expect("second close is a no-op");
+        assert!(matches!(
+            storage.with_conn(|_| Ok(())),
+            Err(StorageError::Closed)
+        ));
+        let wal = dir.path().join(format!("{DATABASE_FILE_NAME}-wal"));
+        assert!(!wal.exists() || std::fs::metadata(&wal).expect("wal").len() == 0);
+        let reopened = Storage::open_in(dir.path()).expect("reopen");
+        let theme = reopened.with_conn(settings::load).expect("load").theme;
+        assert_eq!(theme, settings::Theme::Dark);
     }
 }

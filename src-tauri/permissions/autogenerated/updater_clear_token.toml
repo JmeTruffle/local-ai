@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-updater-clear-token"
+description = "Enables the updater_clear_token command without any pre-configured scope."
+commands.allow = ["updater_clear_token"]
+
+[[permission]]
+identifier = "deny-updater-clear-token"
+description = "Denies the updater_clear_token command without any pre-configured scope."
+commands.deny = ["updater_clear_token"]

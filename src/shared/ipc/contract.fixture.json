@@ -113,5 +113,31 @@
   "runtimeError": {
     "code": "PREVIOUS_PROCESS_RUNNING",
     "message": "Предыдущий процесс сервера ещё не завершился"
+  },
+  "updateStatus": {
+    "seq": 4,
+    "currentVersion": "0.2.1",
+    "state": {
+      "state": "downloading",
+      "received": 1024,
+      "total": 4096
+    },
+    "update": {
+      "version": "0.2.2",
+      "notes": "Исправления",
+      "publishedAt": "2026-12-20T10:00:00Z"
+    },
+    "downloaded": false,
+    "autoCheck": true,
+    "autoInstall": false,
+    "tokenSaved": true,
+    "tokenExpiresAt": "2027-03-01 00:00:00 UTC",
+    "lastCheckAt": 1797400000,
+    "restartRequired": false
+  },
+  "updateFailed": {
+    "state": "failed",
+    "code": "TOKEN_MISSING",
+    "message": "m"
   }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the application's own commands plus listening to its own events. No shell, file system, dialog or HTTP permissions.",
+  "description": "Main window: the application's own commands plus listening to its own events. No shell, file system, dialog, updater-plugin or HTTP permissions.",
   "windows": ["main"],
   "permissions": [
     "allow-get-app-info",
@@ -18,6 +18,16 @@
     "allow-runtime-connect-external",
     "allow-runtime-disconnect",
     "allow-runtime-log-tail",
+    "allow-updater-status",
+    "allow-updater-check",
+    "allow-updater-download",
+    "allow-updater-cancel-download",
+    "allow-updater-install",
+    "allow-updater-set-auto-check",
+    "allow-updater-set-auto-install",
+    "allow-updater-set-token",
+    "allow-updater-clear-token",
+    "allow-app-restart",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

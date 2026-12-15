@@ -1,6 +1,8 @@
 //! Thin Tauri command handlers: move work off the UI thread, delegate to
 //! services and map results to IPC DTOs. No business logic here.
 
+pub mod updater;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use crate::runtime_service::{self, RuntimeSettings};
 use crate::settings_service;
 use crate::state::AppState;
 use crate::storage::settings::{Settings, Theme};
+use crate::updater::gate::MaintenanceGate;
 use crate::window_theme;
 
 type SharedState = Arc<AppState>;
@@ -194,8 +197,10 @@ pub async fn runtime_reset_logs_dir(
 pub async fn runtime_start(
     state: State<'_, SharedState>,
     supervisor: State<'_, SupervisorState>,
+    gate: State<'_, Arc<MaintenanceGate>>,
     acknowledge_warnings: bool,
 ) -> Result<RuntimeSnapshot, IpcError> {
+    let _pass = gate.begin_task()?;
     let request = run_blocking(&state, move |s| {
         runtime_service::start_request(s, acknowledge_warnings)
     })
@@ -214,7 +219,9 @@ pub async fn runtime_stop(
 pub async fn runtime_connect_external(
     state: State<'_, SharedState>,
     supervisor: State<'_, SupervisorState>,
+    gate: State<'_, Arc<MaintenanceGate>>,
 ) -> Result<RuntimeSnapshot, IpcError> {
+    let _pass = gate.begin_task()?;
     let port = run_blocking(&state, runtime_service::active_port).await?;
     Ok(supervisor.get()?.connect_external(port).await?)
 }

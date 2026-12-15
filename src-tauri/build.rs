@@ -15,6 +15,16 @@ const COMMANDS: &[&str] = &[
     "runtime_connect_external",
     "runtime_disconnect",
     "runtime_log_tail",
+    "updater_status",
+    "updater_check",
+    "updater_download",
+    "updater_cancel_download",
+    "updater_install",
+    "updater_set_auto_check",
+    "updater_set_auto_install",
+    "updater_set_token",
+    "updater_clear_token",
+    "app_restart",
 ];
 
 fn main() {
