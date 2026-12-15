@@ -20,6 +20,7 @@ import {
   parseRuntimeOverview,
   parseRuntimeSnapshot,
 } from "./runtime";
+import { type UpdateStatus, parseUnit, parseUpdateStatus } from "./updater";
 
 async function call<T>(
   command: string,
@@ -97,4 +98,46 @@ export function disconnectExternal(): Promise<IpcResult<RuntimeSnapshot>> {
 
 export function getLogTail(): Promise<IpcResult<string[]>> {
   return call("runtime_log_tail", parseLogTail);
+}
+
+export function getUpdateStatus(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_status", parseUpdateStatus);
+}
+
+export function checkForUpdate(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_check", parseUpdateStatus);
+}
+
+export function downloadUpdate(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_download", parseUpdateStatus);
+}
+
+export function cancelUpdateDownload(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_cancel_download", parseUpdateStatus);
+}
+
+export function installUpdate(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_install", parseUpdateStatus);
+}
+
+export function setUpdateAutoCheck(enabled: boolean): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_set_auto_check", parseUpdateStatus, { enabled });
+}
+
+export function setUpdateAutoInstall(enabled: boolean): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_set_auto_install", parseUpdateStatus, { enabled });
+}
+
+/** The value goes to Rust once and is never returned. */
+export function setUpdateToken(token: string): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_set_token", parseUpdateStatus, { token });
+}
+
+export function clearUpdateToken(): Promise<IpcResult<UpdateStatus>> {
+  return call("updater_clear_token", parseUpdateStatus);
+}
+
+/** Allowed by Rust only after a failed installation. */
+export function restartApp(): Promise<IpcResult<true>> {
+  return call("app_restart", parseUnit);
 }

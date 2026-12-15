@@ -3,6 +3,9 @@ import { AlertCircle } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 
+import { UpdatesSection } from "@/features/updates/UpdatesSection";
+import { useUpdater } from "@/features/updates/useUpdater";
+
 import { AboutSection } from "./AboutSection";
 import { ThemeSection } from "./ThemeSection";
 import { useAppInfo } from "./useAppInfo";
@@ -12,6 +15,7 @@ import { useSettings } from "./useSettings";
 export function SettingsScreen() {
   const { state, reload, setTheme } = useSettings();
   const appInfo = useAppInfo();
+  const updater = useUpdater();
   useAppliedTheme(state.status === "ready" ? state.settings.theme : null);
 
   return (
@@ -39,6 +43,7 @@ export function SettingsScreen() {
         </Alert>
       )}
       {state.status === "ready" && <ThemeSection state={state} onThemeChange={setTheme} />}
+      <UpdatesSection updater={updater} />
       <AboutSection state={appInfo} />
     </div>
   );
