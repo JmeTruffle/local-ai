@@ -19,7 +19,9 @@ Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна W
 **Факт на 2026-12-15 — in progress (реализация в PR, Windows-проверки и ручная приёмка не выполнены).**
 - Облачный Linux-контейнер: `npm run check` (typecheck, lint, format, 26 Vitest-тестов, build) — exit 0; `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (15 тестов) — exit 0.
 - Linux smoke (Xvfb, release build без bundle): окно открывается, IPC и capabilities работают, тема сохраняется после перезапуска, повреждённый файл БД остаётся побайтно неизменным и показывается как ошибка. Это не Windows acceptance.
-- Ожидает: Linux CI в PR, Windows CI (clippy/test/NSIS) после подтверждения владельцем нулевого бюджета, ручная проверка на ПК (окно, DPI 100/125/150%, тема после перезапуска, idle RAM/CPU).
+- CI `ubuntu-latest` (PR #1, commit 6e974cc): Frontend и Rust (fmt/clippy/test) — success.
+- CI `windows-latest` (PR #1, commit 6e974cc, запуск по метке после подтверждения нулевого бюджета): `npm test`, `npm run build`, `cargo clippy -D warnings`, `cargo test`, `tauri build --bundles nsis` — success; NSIS-установщик сохранён как артефакт run 49597483755 (7 дней).
+- Ожидает: ручная проверка владельцем на ПК (установка, окно, DPI 100/125/150%, тема после перезапуска, idle RAM/CPU с WebView2).
 
 ## 2. Runtime lifecycle + Bonsai — pending
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
