@@ -1,0 +1,3 @@
+# Signed test payloads must keep their exact bytes on Windows checkouts
+# (core.autocrlf would turn LF into CRLF and break the signatures).
+src-tauri/tests/fixtures/updater/** -text
