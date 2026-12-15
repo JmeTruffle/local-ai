@@ -26,16 +26,18 @@ Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна W
 - **Не выполнено (перенесено решением владельца в приёмку v0.2.0, не отмечать заранее):** сохранение темы после перезапуска на Windows, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
 - Итоговый отчёт: `docs/STAGE1_REPORT.md`.
 
-## 2. Runtime lifecycle + Bonsai — реализован, ожидает ручной приёмки владельцем и решения о merge PR #2 (план: `docs/STAGE2_PLAN.md`)
+## 2. Runtime lifecycle + Bonsai — done с оговорками (основная ручная приёмка v0.2.0 пройдена владельцем 2026-12-15, merge PR #2 разрешён; часть ручных проверок перенесена в приёмку этапа 2.1) (план: `docs/STAGE2_PLAN.md`)
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
 Защита от дублей (требование владельца, 2026-12-15): только один экземпляр приложения (второй запуск активирует первое окно и завершается); не более одного LLM-процесса, запущенного приложением; не запускать managed-сервер, если порт занят или уже работает llama-server, не принадлежащий приложению; повторные/параллельные команды start/stop не создают второй процесс.
 Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes, второй экземпляр приложения не запускает второй сервер.
 
 
-**Факт на 2026-12-15.** Автоматические проверки пройдены на Linux и Windows CI; ручная приёмка на ПК владельца не выполнена. Подробно: `docs/STAGE2_REPORT.md`.
-- Облачный Linux-контейнер: `npm run check` (49 тестов), Rust fmt/clippy/test (64 unit + 15 integration с fake-сервером) — exit 0; Xvfb smoke release-сборки (миграция с копией `.v1.bak`, автозапуск, второй экземпляр, закрытие окна останавливает сервер).
-- CI `windows-latest` (252a7a8, run 49618794871): тесты, включая завершение дерева через Job Object при убийстве владельца, и NSIS `Local AI_0.2.0_x64-setup.exe` — success.
-- Не проверено: реальная Bonsai/CUDA, авторизация и CORS реального `llama-server`, NVML, ручные пункты этапа 1 (перенесены сюда).
+**Факт на 2026-12-15.** Автоматические проверки пройдены на Linux и Windows CI; основная ручная приёмка на ПК владельца пройдена. Подробно: `docs/STAGE2_REPORT.md`.
+- Облачный Linux-контейнер: `npm run check` (49 тестов), Rust fmt/clippy/test (77 unit + 15 integration с fake-сервером) — exit 0; Xvfb smoke release-сборки.
+- CI `windows-latest` (3e1a4b0, run 49654715666): 75 unit + 16 integration, NSIS `Local AI_0.2.0_x64-setup.exe` — success.
+- Первая попытка приёмки остановлена ошибкой: не находился проектор `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf`. Исправлено в 3e1a4b0 (поиск по `start_llama_server.ps1`, проверка GGUF `clip`, русские сообщения об ошибках).
+- Ручная приёмка владельцем (Windows 11 x64, исправленная v0.2.0): обнаружение Bonsai и vision-проектора; запуск профилей 8K и 16K; штатная остановка; освобождение порта 8080 и VRAM; отмена запуска на предупреждении preflight; автозапуск модели; проверки авторизации API и CORS для профиля 8K; single instance (одно окно при повторном запуске).
+- **Не подтверждено вручную (перенесено в приёмку v0.2.1/v0.2.2, не отмечать выполненным):** установка поверх v0.1.0 с копией `.v1.bak`; авторизация/CORS для профиля 16K; остановка во время загрузки модели; подключение к серверу штатного скрипта и отключение без его остановки; завершение `llama-server` через Job Object при убийстве Local AI; отсутствие содержимого промптов в журнале сервера; неизменность файлов `Z:\LocalAI\Bonsai-demo`; shared GPU memory; из этапа 1 — тема после перезапуска, DPI 100/125/150 %, `scripts/measure-app-memory.ps1`.
 
 ## 3. Chat vertical slice — pending
 Streaming API, cancellation, request IDs, сохранение истории, безопасный Markdown/code, reasoning при поддержке, context usage, settings. Простейшая полезная версия чата без интернета.
