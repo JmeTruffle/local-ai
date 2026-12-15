@@ -54,6 +54,50 @@ jobs:
         run: cargo test --locked --features fake-server
       - name: Build NSIS installer (unsigned)
         run: npx tauri build --bundles nsis -- --locked
+      - name: Installer keeps data next to the app (install, update, run, uninstall)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $dir = Join-Path $env:RUNNER_TEMP 'Программы с пробелами\Local AI'
+          $legacyWebview = Join-Path $env:LOCALAPPDATA 'com.jmetruffle.localai'
+          function Run($file, [string[]]$arguments) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file $arguments exited with $($p.ExitCode)" }
+          }
+          function AppExe { Get-ChildItem $dir -Filter *.exe | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1 }
+
+          Run $setup @('/S', "/D=$dir")
+          $exe = AppExe
+          if (-not $exe) { throw 'app executable not installed' }
+
+          # First start creates data\ next to the exe (database and WebView2 profile), nothing in %LOCALAPPDATA%.
+          $app = Start-Process -FilePath $exe.FullName -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path "$dir\data\webview\EBWebView")) { Start-Sleep 1 }
+          Start-Sleep 3
+          Stop-Process -Id $app.Id -Force
+          Wait-Process -Id $app.Id -ErrorAction SilentlyContinue
+          foreach ($path in "$dir\data\local-ai.sqlite3", "$dir\data\webview\EBWebView") {
+            if (-not (Test-Path $path)) { throw "missing $path" }
+          }
+          if (Test-Path "$legacyWebview\EBWebView") { throw 'WebView2 profile was created in %LOCALAPPDATA%' }
+
+          Set-Content "$dir\data\marker.txt" 'keep me'
+          # What the updater runs (passive, /UPDATE): the install folder comes from the registry.
+          Run $setup @('/P', '/UPDATE')
+          if (-not (AppExe)) { throw 'app missing after update' }
+          if ((Get-Content "$dir\data\marker.txt") -ne 'keep me') { throw 'data lost on update' }
+
+          Run "$dir\uninstall.exe" @('/S', "_?=$dir")
+          if (AppExe) { throw 'app still installed after uninstall' }
+          if (-not (Test-Path "$dir\data\marker.txt")) { throw 'data deleted by default uninstall' }
+
+          Run $setup @('/S', "/D=$dir")
+          Run "$dir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$dir")
+          if (Test-Path "$dir\data") { throw 'data kept although deletion was requested' }
+          Write-Output 'installer data checks passed'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-ai-windows-x64-nsis

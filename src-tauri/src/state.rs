@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use crate::storage::Storage;
+use crate::storage::paths::StoragePaths;
 
 /// Application-wide state shared with command handlers.
 #[derive(Debug)]
 pub struct AppState {
-    pub data_dir: Option<PathBuf>,
+    /// `None` only when the location itself could not be determined.
+    pub paths: Option<StoragePaths>,
     pub storage: StorageState,
 }
 

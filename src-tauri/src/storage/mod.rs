@@ -1,6 +1,8 @@
 //! SQLite storage owned by the Rust core. The WebView never sees SQL.
 
+pub mod legacy;
 pub mod migrations;
+pub mod paths;
 pub mod profiles;
 pub mod settings;
 
@@ -14,11 +16,6 @@ pub const DATABASE_FILE_NAME: &str = "local-ai.sqlite3";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("Не удалось создать папку данных {path}: {source}")]
-    CreateDir {
-        path: PathBuf,
-        source: std::io::Error,
-    },
     #[error("ошибка SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("Не выполнена миграция базы данных на версию схемы {version}: {source}")]
@@ -50,18 +47,18 @@ pub struct Storage {
 }
 
 impl Storage {
-    /// Opens (or creates) the database in `data_dir` and applies migrations.
-    ///
-    /// An unreadable, corrupted or newer-schema database is reported as an
-    /// error and left untouched on disk: it is never deleted or recreated.
+    /// Test helper: creates `data_dir` and opens the database in it.
+    #[cfg(test)]
     pub fn open_in(data_dir: &Path) -> Result<Self, StorageError> {
-        std::fs::create_dir_all(data_dir).map_err(|source| StorageError::CreateDir {
-            path: data_dir.to_path_buf(),
-            source,
-        })?;
+        std::fs::create_dir_all(data_dir).expect("create data dir");
         Self::open(&data_dir.join(DATABASE_FILE_NAME))
     }
 
+    /// Opens (or creates) the database at `path` and applies migrations.
+    /// The folder must already exist (see `StoragePaths::prepare`).
+    ///
+    /// An unreadable, corrupted or newer-schema database is reported as an
+    /// error and left untouched on disk: it is never deleted or recreated.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
