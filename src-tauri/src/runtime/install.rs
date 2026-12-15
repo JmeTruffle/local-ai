@@ -345,16 +345,22 @@ pub(crate) mod tests {
         assert_eq!(snapshot(dir.path()), before);
     }
 
-    fn snapshot(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    /// Files only, with metadata read from the file itself: NTFS updates the
+    /// copies of timestamps kept in parent directory listings lazily, so
+    /// directory-listing metadata is not a reliable "unchanged" signal.
+    fn snapshot(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime, Vec<u8>)> {
         let mut out = Vec::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(&dir).expect("read").flatten() {
-                let meta = entry.metadata().expect("meta");
+                let path = entry.path();
+                let meta = fs::metadata(&path).expect("meta");
                 if meta.is_dir() {
-                    stack.push(entry.path());
+                    stack.push(path);
+                } else {
+                    let bytes = fs::read(&path).expect("content");
+                    out.push((path, meta.len(), meta.modified().expect("mtime"), bytes));
                 }
-                out.push((entry.path(), meta.len(), meta.modified().expect("mtime")));
             }
         }
         out.sort();
