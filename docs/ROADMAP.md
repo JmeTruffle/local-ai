@@ -26,7 +26,7 @@ Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна W
 - Не подтверждено на Windows: сохранение темы после перезапуска, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
 - Итоговый отчёт: `docs/STAGE1_REPORT.md`.
 
-## 2. Runtime lifecycle + Bonsai — pending (план: `docs/STAGE2_PLAN.md`, ожидает утверждения)
+## 2. Runtime lifecycle + Bonsai — pending (итоговый план: `docs/STAGE2_PLAN.md`, флаги сверены с `--help` сборки b12368; ожидает утверждения)
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
 Защита от дублей (требование владельца, 2026-12-15): только один экземпляр приложения (второй запуск активирует первое окно и завершается); не более одного LLM-процесса, запущенного приложением; не запускать managed-сервер, если порт занят или уже работает llama-server, не принадлежащий приложению; повторные/параллельные команды start/stop не создают второй процесс.
 Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes, второй экземпляр приложения не запускает второй сервер.
