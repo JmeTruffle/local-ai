@@ -1,0 +1,41 @@
+# Roadmap / gates
+
+Все этапы изначально не начаты. Обновляй только по результатам реальной реализации и проверок. Каждый этап заканчивается отчётом и согласием владельца на следующий.
+
+## 0. Preflight и архитектурное решение — done (2026-12-15, план утверждён владельцем)
+Проверить git status, структуру проекта, Rust/Cargo/MSVC, Node/package manager, WebView2, свободное место Z:, установленный runtime и API без его изменения. Проверить официальные контракты Tauri, PrismML, OpenCode (только проектирование). Определить пути app data отдельно от runtime, package manager, реалистичный бюджет, риски Windows и безопасность. Зафиксировать короткий план. Не запускать вторую модель и не устанавливать глобальные зависимости без согласия.
+Gate: фактический отчёт, список prerequisites и безопасный план этапа 1.
+
+**Факт на 2026-12-15.** Владелец утвердил стек, структуру, ADR 0001 и план этапа 1; разрешил GitHub Actions для Windows-сборки. Отсутствие Remote Control не блокирует этап 1.
+- Выполнено: репозиторий проверен (пустой, private); файлы требований добавлены; версии зависимостей сверены с npm/crates.io/nodejs/Tauri docs; установка Bonsai прочитана только на чтение (сборка `prism-b12368-cefef7c cuda-13.3`, порт 8080 и MTP on/16K в штатном скрипте). Подробно: `docs/PREFLIGHT.md`.
+- Сведения о ПК — из диагностики владельца (см. `docs/PREFLIGHT.md`, раздел «Подтверждено владельцем»), а не из проверок Claude.
+- Отложено до соответствующих этапов (ручная проверка владельцем): WebView2 Runtime (этап 1, при первом запуске сборки), NVML (этап 4), CLI-флаги `llama-server --help` (этап 2). Read-only `scripts/windows-preflight.ps1` на Windows ещё не запускался.
+- Предложения: окружения и хранение — `docs/decisions/0001-foundation.md`; план и критерии этапа 1 — `docs/STAGE1_PLAN.md`.
+
+## 1. Desktop foundation — in progress
+Tauri 2, Rust, React/TS/Vite, выбранный UI stack, минимальная оболочка, theme, typed IPC с одним реальным системным запросом, SQLite migrations, error handling, документация и quality scripts. Без моковых чатов/метрик в production, без agent/network реализации.
+Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна Windows и проверка persistence. Если toolchain не установлен — честно отметить blocker.
+
+## 2. Runtime lifecycle + Bonsai — pending
+Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
+Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes.
+
+## 3. Chat vertical slice — pending
+Streaming API, cancellation, request IDs, сохранение истории, безопасный Markdown/code, reasoning при поддержке, context usage, settings. Простейшая полезная версия чата без интернета.
+Gate: реальный запрос к Bonsai, остановка, retry, восстановление истории, failure/cancel states. Проверки из testing.md.
+
+## 4. Monitoring + MVP release — pending
+Реальные system/process RAM, VRAM, GPU/CPU, pagefile, диск, tokens/s/TTFT, context при доступности. Sampling и bounded logs. Измерить накладные расходы release build. Проверить 8K baseline, постепенно тестировать больше контекста отдельно от MTP/KV изменений. Сборка Windows installer локально; подпись не заявлять без сертификата.
+Gate: полный MVP acceptance из PRODUCT_SPEC, documented measurements, release smoke test.
+
+## 5. Coding agent — pending
+Проверить установленную версию OpenCode и её API/permission capabilities; integration via adapter, local provider only, explicit workspace; read-only first, затем edit/execute с approvals, реальные diff и команды, iterations/time budgets, cancel, resume при безопасной возможности. Не строить собственный универсальный agent framework. Не имитировать sandbox. При невозможности реализовать права оставить режим read-only и сообщить.
+Gate: отдельный тестовый repo, tsc/lint/test, ошибка → исправление → повторный запуск; запрет вне scope и повторного approval; остановка и Git preservation.
+
+## 6. Other runtimes + model benchmarking — pending
+Добавлять модели/адаптеры по одному после верификации совместимости; не скачивать всё автоматически. Qwen/LookAtMyQuant, MiniCPM — кандидаты. Сравнить реальные задачи React/TypeScript/Next.js/Python с тестами; качество важнее t/s.
+Gate: переключение без двойной загрузки, reproducible benchmark, выбор профиля владельцем.
+
+## 7. Optional tools / internet — pending
+Context7/MCP, remote search/reader через отдельный VPS только после настройки владельцем; явные permissions, HTTPS/private link, SSRF защиты на reader, no secrets/source upload by default. Offline regression. Не вводить обязательные платные API.
+Gate: реальный поиск, ссылки, контроль исходящих данных, offline mode, безопасная отмена.
