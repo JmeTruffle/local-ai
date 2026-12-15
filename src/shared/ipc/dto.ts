@@ -1,0 +1,115 @@
+/**
+ * IPC data transfer objects and runtime validators. Payloads from the Rust core
+ * arrive as `unknown` and are validated here; the shapes are pinned by
+ * `contract.fixture.json`, which the Rust tests check too.
+ */
+
+export const THEMES = ["system", "dark", "light"] as const;
+export type Theme = (typeof THEMES)[number];
+
+export type Settings = { theme: Theme };
+
+export type StorageStatus =
+  | { state: "ready"; databasePath: string; schemaVersion: number }
+  | { state: "unavailable"; databasePath: string | null; reason: string };
+
+export type AppInfo = {
+  appVersion: string;
+  os: string;
+  arch: string;
+  dataDir: string | null;
+  sqliteVersion: string;
+  storage: StorageStatus;
+};
+
+/** Codes produced by the Rust core. */
+export type BackendErrorCode = "INVALID_ARGUMENT" | "STORAGE_UNAVAILABLE" | "STORAGE_FAILURE" | "INTERNAL";
+
+/** Codes produced on the frontend when IPC itself fails or returns bad data. */
+export type FrontendErrorCode = "IPC_FAILURE" | "INVALID_RESPONSE";
+
+export type IpcError = { code: BackendErrorCode | FrontendErrorCode; message: string };
+
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: IpcError };
+
+const BACKEND_ERROR_CODES = [
+  "INVALID_ARGUMENT",
+  "STORAGE_UNAVAILABLE",
+  "STORAGE_FAILURE",
+  "INTERNAL",
+] as const satisfies readonly BackendErrorCode[];
+
+function isBackendErrorCode(value: unknown): value is BackendErrorCode {
+  return typeof value === "string" && (BACKEND_ERROR_CODES as readonly string[]).includes(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+export function isTheme(value: unknown): value is Theme {
+  return isString(value) && (THEMES as readonly string[]).includes(value);
+}
+
+export function parseSettings(value: unknown): Settings | null {
+  if (!isRecord(value) || !isTheme(value.theme)) return null;
+  return { theme: value.theme };
+}
+
+function parseStorageStatus(value: unknown): StorageStatus | null {
+  if (!isRecord(value)) return null;
+  if (
+    value.state === "ready" &&
+    isString(value.databasePath) &&
+    typeof value.schemaVersion === "number" &&
+    Number.isInteger(value.schemaVersion) &&
+    value.schemaVersion >= 0
+  ) {
+    return { state: "ready", databasePath: value.databasePath, schemaVersion: value.schemaVersion };
+  }
+  if (value.state === "unavailable" && isStringOrNull(value.databasePath) && isString(value.reason)) {
+    return { state: "unavailable", databasePath: value.databasePath, reason: value.reason };
+  }
+  return null;
+}
+
+export function parseAppInfo(value: unknown): AppInfo | null {
+  if (!isRecord(value)) return null;
+  const storage = parseStorageStatus(value.storage);
+  if (
+    storage === null ||
+    !isString(value.appVersion) ||
+    !isString(value.os) ||
+    !isString(value.arch) ||
+    !isStringOrNull(value.dataDir) ||
+    !isString(value.sqliteVersion)
+  ) {
+    return null;
+  }
+  return {
+    appVersion: value.appVersion,
+    os: value.os,
+    arch: value.arch,
+    dataDir: value.dataDir,
+    sqliteVersion: value.sqliteVersion,
+    storage,
+  };
+}
+
+/** Normalizes a rejected `invoke` value into an `IpcError`. */
+export function toIpcError(reason: unknown): IpcError {
+  if (isRecord(reason) && isBackendErrorCode(reason.code) && isString(reason.message)) {
+    return { code: reason.code, message: reason.message };
+  }
+  // Tauri reports transport/ACL failures (e.g. a denied command) as plain strings.
+  const message = isString(reason) ? reason : reason instanceof Error ? reason.message : "unknown IPC error";
+  return { code: "IPC_FAILURE", message };
+}

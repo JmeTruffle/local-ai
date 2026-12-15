@@ -1,0 +1,43 @@
+[package]
+name = "local-ai"
+version = "0.1.0"
+description = "Local AI desktop application"
+authors = ["JmeTruffle"]
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+# Separate lib name avoids a bin/lib name clash on Windows (rust-lang/cargo#8519).
+name = "local_ai_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.13.1", features = [] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "ansi"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

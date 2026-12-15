@@ -1,0 +1,28 @@
+use serde::Serialize;
+
+/// Stable machine-readable error codes shared with the frontend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    InvalidArgument,
+    StorageUnavailable,
+    StorageFailure,
+    Internal,
+}
+
+/// Error payload returned over IPC. Carries no stack traces or internal details
+/// beyond a human-readable message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IpcError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl IpcError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
