@@ -26,10 +26,16 @@ Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна W
 - **Не выполнено (перенесено решением владельца в приёмку v0.2.0, не отмечать заранее):** сохранение темы после перезапуска на Windows, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
 - Итоговый отчёт: `docs/STAGE1_REPORT.md`.
 
-## 2. Runtime lifecycle + Bonsai — in progress (план утверждён владельцем 2026-12-15 с уточнениями: `docs/STAGE2_PLAN.md`)
+## 2. Runtime lifecycle + Bonsai — реализован, ожидает ручной приёмки владельцем и решения о merge PR #2 (план: `docs/STAGE2_PLAN.md`)
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
 Защита от дублей (требование владельца, 2026-12-15): только один экземпляр приложения (второй запуск активирует первое окно и завершается); не более одного LLM-процесса, запущенного приложением; не запускать managed-сервер, если порт занят или уже работает llama-server, не принадлежащий приложению; повторные/параллельные команды start/stop не создают второй процесс.
 Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes, второй экземпляр приложения не запускает второй сервер.
+
+
+**Факт на 2026-12-15.** Автоматические проверки пройдены на Linux и Windows CI; ручная приёмка на ПК владельца не выполнена. Подробно: `docs/STAGE2_REPORT.md`.
+- Облачный Linux-контейнер: `npm run check` (49 тестов), Rust fmt/clippy/test (64 unit + 15 integration с fake-сервером) — exit 0; Xvfb smoke release-сборки (миграция с копией `.v1.bak`, автозапуск, второй экземпляр, закрытие окна останавливает сервер).
+- CI `windows-latest` (252a7a8, run 49618794871): тесты, включая завершение дерева через Job Object при убийстве владельца, и NSIS `Local AI_0.2.0_x64-setup.exe` — success.
+- Не проверено: реальная Bonsai/CUDA, авторизация и CORS реального `llama-server`, NVML, ручные пункты этапа 1 (перенесены сюда).
 
 ## 3. Chat vertical slice — pending
 Streaming API, cancellation, request IDs, сохранение истории, безопасный Markdown/code, reasoning при поддержке, context usage, settings. Простейшая полезная версия чата без интернета.
