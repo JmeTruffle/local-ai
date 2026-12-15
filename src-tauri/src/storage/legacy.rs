@@ -1,11 +1,19 @@
-//! One-time move of the database from the AppData folder used up to v0.2.0
-//! into the data folder next to the executable.
+//! One-time move of the data kept in the AppData folder up to v0.2.0 into
+//! the data folder next to the executable.
 //!
-//! The source is only read: it is never modified or deleted here. The copy
-//! is taken with `VACUUM INTO` (a consistent snapshot that includes the WAL),
-//! verified, and only then renamed into place. Because the migration runs
-//! only while the new database does not exist, it cannot run twice and can
-//! never overwrite data that is already in the new location.
+//! Guarantees:
+//! - **No concurrent writer.** v0.2.0 and later share the identifier-based
+//!   single-instance mutex, so this code never runs while an older version
+//!   is open in the same session. On top of that the source files are read
+//!   twice and must be byte-identical, otherwise nothing is taken over.
+//! - **Source untouched.** Database files are copied before SQLite opens
+//!   them (even a read-only open creates `-wal`/`-shm` next to the file).
+//!   The only file ever added to the old folder is [`MOVED_MARKER`].
+//! - **Verified copy.** `integrity_check`, schema version and the row count
+//!   of every table are compared before the copy is renamed into place.
+//! - **Runs once.** Not when the new database exists, and not after the
+//!   marker was written, so deleting the new data on purpose never brings
+//!   back the stale copy from AppData.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,10 +23,15 @@ use rusqlite::{Connection, OpenFlags};
 use super::DATABASE_FILE_NAME;
 use super::paths::StoragePaths;
 
-/// Written after a successful migration; records where the old copy is so the
-/// user can delete it once they have checked the new location.
+/// Written to the new data folder after a successful migration; records
+/// where the old copy is so the user can delete it after checking.
 pub const MIGRATION_RECORD: &str = "migrated-from-appdata.txt";
+/// Written to the old folder after a successful migration.
+pub const MOVED_MARKER: &str = "local-ai-data-moved.txt";
 const IN_PROGRESS: &str = "local-ai.sqlite3.migrating";
+const LOG_PREFIX: &str = "llama-server";
+/// Rotated logs are at most 5 MiB each; anything far larger is not ours.
+const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -38,11 +51,11 @@ pub struct MigrationError {
     reason: String,
 }
 
-/// Takes over the database (and its pre-migration backups) from
-/// `legacy_dir` if the new location has no database yet.
+/// Takes over the database, its pre-migration backups and the default
+/// server logs from `legacy_dir`, unless that already happened.
 pub fn migrate(legacy_dir: &Path, paths: &StoragePaths) -> Result<Outcome, MigrationError> {
     let source = legacy_dir.join(DATABASE_FILE_NAME);
-    if paths.database().exists() || !source.is_file() {
+    if paths.database().exists() || legacy_dir.join(MOVED_MARKER).exists() || !source.is_file() {
         return Ok(Outcome::NotNeeded);
     }
     let fail = |reason: String| MigrationError {
@@ -52,7 +65,7 @@ pub fn migrate(legacy_dir: &Path, paths: &StoragePaths) -> Result<Outcome, Migra
     fs::create_dir_all(paths.temp()).map_err(|e| fail(e.to_string()))?;
     let staged = paths.temp().join(IN_PROGRESS);
     let result = copy_verified(&source, &staged)
-        .and_then(|()| copy_backups(legacy_dir, &paths.backups()))
+        .and_then(|()| copy_files(legacy_dir, &paths.backups(), is_db_backup))
         .and_then(|()| {
             // Same folder tree, so the rename is atomic; a database that
             // appeared meanwhile is never replaced.
@@ -68,8 +81,30 @@ pub fn migrate(legacy_dir: &Path, paths: &StoragePaths) -> Result<Outcome, Migra
         let _ = fs::remove_file(&staged);
         return Err(fail(reason));
     }
+
+    // Logs are diagnostics only: a failure is reported, not fatal.
+    let logs_note = match copy_files(
+        &legacy_dir.join("logs"),
+        &paths.legacy_logs(),
+        is_server_log,
+    ) {
+        Ok(()) => String::new(),
+        Err(reason) => {
+            tracing::warn!(%reason, "old server logs were not copied");
+            format!("Журналы сервера скопировать не удалось: {reason}\n")
+        }
+    };
+    let new_root = paths.root().display();
+    if let Err(error) = fs::write(
+        legacy_dir.join(MOVED_MARKER),
+        format!(
+            "Данные Local AI перенесены в {new_root}.\nЭта папка больше не используется; её можно удалить после проверки.\n"
+        ),
+    ) {
+        tracing::warn!(%error, "cannot mark the old data folder as moved");
+    }
     let record = format!(
-        "Данные перенесены из {}\nИсходная папка не изменена; её можно удалить после проверки.\n",
+        "Данные перенесены из {}\nИсходная папка не изменена (добавлен только файл {MOVED_MARKER}); её можно удалить после проверки.\n{logs_note}",
         legacy_dir.display()
     );
     if let Err(error) = fs::write(paths.root().join(MIGRATION_RECORD), record) {
@@ -92,16 +127,35 @@ fn copy_verified(source: &Path, staged: &Path) -> Result<(), String> {
     result
 }
 
+/// Copies the database and its WAL, then reads the source again: if any
+/// byte changed in between, something is still writing and nothing is
+/// taken over.
 fn snapshot_files(source: &Path, work: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(work).map_err(|e| e.to_string())?;
-    let copy = work.join(DATABASE_FILE_NAME);
-    fs::copy(source, &copy).map_err(|e| format!("не читается исходная база: {e}"))?;
     let wal = source.with_file_name(format!("{DATABASE_FILE_NAME}-wal"));
-    if wal.is_file() {
-        fs::copy(&wal, work.join(format!("{DATABASE_FILE_NAME}-wal")))
-            .map_err(|e| format!("не читается журнал WAL: {e}"))?;
+    let files = [
+        (source.to_path_buf(), work.join(DATABASE_FILE_NAME)),
+        (wal, work.join(format!("{DATABASE_FILE_NAME}-wal"))),
+    ];
+    for (from, to) in &files {
+        if from.is_file() {
+            fs::copy(from, to).map_err(|e| format!("не читается {}: {e}", from.display()))?;
+        }
     }
-    Ok(copy)
+    ensure_unchanged(&files)?;
+    Ok(work.join(DATABASE_FILE_NAME))
+}
+
+fn ensure_unchanged(files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    for (from, to) in files {
+        if fs::read(from).ok() != fs::read(to).ok() {
+            return Err(
+                "исходная база изменялась во время копирования; закройте все копии Local AI и запустите приложение снова"
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn vacuum_verified(copy: &Path, staged: &Path) -> Result<(), String> {
@@ -157,14 +211,31 @@ fn fingerprint(conn: &Connection) -> Result<(i64, Vec<(String, i64)>), String> {
     Ok((version, tables))
 }
 
-/// Copies `local-ai.sqlite3.*.bak` files made before schema migrations.
-fn copy_backups(legacy_dir: &Path, target: &Path) -> Result<(), String> {
-    let prefix = format!("{DATABASE_FILE_NAME}.");
-    let entries = fs::read_dir(legacy_dir).map_err(|e| e.to_string())?;
+fn is_db_backup(name: &str) -> bool {
+    name.starts_with(&format!("{DATABASE_FILE_NAME}.")) && name.ends_with(".bak")
+}
+
+fn is_server_log(name: &str) -> bool {
+    name.starts_with(LOG_PREFIX) && name.ends_with(".log")
+}
+
+/// Copies regular files whose names pass `wanted` (never links, never more
+/// than [`MAX_LOG_BYTES`] for logs) without replacing anything in `target`.
+/// A missing source folder is not an error.
+fn copy_files(from: &Path, target: &Path, wanted: fn(&str) -> bool) -> Result<(), String> {
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_backup = name.starts_with(&prefix) && name.ends_with(".bak");
-        if !is_backup || !entry.file_type().is_ok_and(|t| t.is_file()) {
+        // `DirEntry::metadata` does not follow links, so a link is never a file here.
+        let Ok(meta) = entry.metadata() else { continue };
+        if !wanted(&name) || !meta.is_file() {
+            continue;
+        }
+        if is_server_log(&name) && meta.len() > MAX_LOG_BYTES {
             continue;
         }
         fs::create_dir_all(target).map_err(|e| e.to_string())?;
@@ -219,6 +290,7 @@ mod tests {
             .expect("list")
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter(|e| e.file_name() != MOVED_MARKER)
             .map(|e| {
                 use std::hash::{Hash, Hasher};
                 let bytes = fs::read(e.path()).expect("read");
@@ -253,7 +325,7 @@ mod tests {
         );
         assert_eq!(snapshot(&f.legacy), before, "source must not change");
 
-        let moved = Storage::open(&f.paths.database()).expect("open migrated");
+        let moved = Storage::open_at(&f.paths).expect("open migrated");
         let theme = moved.with_conn(settings::load).expect("load").theme;
         assert_eq!(theme, Theme::Dark);
         assert_eq!(
@@ -261,6 +333,7 @@ mod tests {
             b"backup made by v0.2.0"
         );
         assert!(f.paths.root().join(MIGRATION_RECORD).is_file());
+        assert!(f.legacy.join(MOVED_MARKER).is_file());
         assert_eq!(
             fs::read_dir(f.paths.temp()).expect("tmp").count(),
             0,
@@ -275,7 +348,7 @@ mod tests {
         let legacy = legacy_database(&f.legacy);
         migrate(&f.legacy, &f.paths).expect("migrate");
         drop(legacy);
-        let moved = Storage::open(&f.paths.database()).expect("open migrated");
+        let moved = Storage::open_at(&f.paths).expect("open migrated");
         assert_eq!(
             moved.with_conn(settings::load).expect("load").theme,
             Theme::Dark
@@ -287,7 +360,7 @@ mod tests {
         let f = fixture();
         drop(legacy_database(&f.legacy));
         migrate(&f.legacy, &f.paths).expect("first");
-        let current = Storage::open(&f.paths.database()).expect("open");
+        let current = Storage::open_at(&f.paths).expect("open");
         current
             .with_conn(|conn| settings::save_theme(conn, Theme::Light))
             .expect("change after migration");
@@ -297,7 +370,7 @@ mod tests {
             migrate(&f.legacy, &f.paths).expect("second"),
             Outcome::NotNeeded
         );
-        let current = Storage::open(&f.paths.database()).expect("open");
+        let current = Storage::open_at(&f.paths).expect("open");
         assert_eq!(
             current.with_conn(settings::load).expect("load").theme,
             Theme::Light
@@ -353,13 +426,102 @@ mod tests {
     }
 
     #[test]
+    fn deleting_the_new_data_does_not_bring_back_the_old_copy() {
+        let f = fixture();
+        drop(legacy_database(&f.legacy));
+        migrate(&f.legacy, &f.paths).expect("migrate");
+        // The user deletes data\ on purpose (or reinstalls elsewhere).
+        fs::remove_dir_all(f.paths.root()).expect("delete data");
+        f.paths.prepare().expect("prepare");
+        assert_eq!(
+            migrate(&f.legacy, &f.paths).expect("again"),
+            Outcome::NotNeeded
+        );
+        assert!(!f.paths.database().exists());
+        assert!(
+            f.legacy.join(DATABASE_FILE_NAME).is_file(),
+            "old data is not deleted"
+        );
+    }
+
+    #[test]
+    fn user_chosen_external_folders_are_kept() {
+        let f = fixture();
+        let legacy = legacy_database(&f.legacy);
+        legacy
+            .with_conn(|conn| {
+                settings::set_value(conn, settings::INSTALL_DIR_KEY, r"Z:\LocalAI\Bonsai-demo")?;
+                settings::set_value(conn, settings::LOGS_DIR_KEY, r"Z:\Журналы сервера")
+            })
+            .expect("settings");
+        drop(legacy);
+        migrate(&f.legacy, &f.paths).expect("migrate");
+        let moved = Storage::open_at(&f.paths).expect("open");
+        let read = |key| {
+            moved
+                .with_conn(|conn| settings::get_value(conn, key))
+                .expect("read")
+        };
+        assert_eq!(
+            read(settings::INSTALL_DIR_KEY).as_deref(),
+            Some(r"Z:\LocalAI\Bonsai-demo")
+        );
+        assert_eq!(
+            read(settings::LOGS_DIR_KEY).as_deref(),
+            Some(r"Z:\Журналы сервера")
+        );
+    }
+
+    #[test]
+    fn old_server_logs_are_copied_not_moved() {
+        let f = fixture();
+        drop(legacy_database(&f.legacy));
+        let logs = f.legacy.join("logs");
+        fs::create_dir_all(&logs).expect("logs");
+        fs::write(logs.join("llama-server.log"), b"current").expect("log");
+        fs::write(logs.join("llama-server.1.log"), b"older").expect("log");
+        fs::write(logs.join("notes.txt"), b"not a server log").expect("other");
+        let huge = fs::File::create(logs.join("llama-server.2.log")).expect("huge");
+        huge.set_len(MAX_LOG_BYTES + 1).expect("size");
+        let before = snapshot(&logs);
+
+        migrate(&f.legacy, &f.paths).expect("migrate");
+        let copied = f.paths.legacy_logs();
+        assert_eq!(
+            fs::read(copied.join("llama-server.log")).expect("copy"),
+            b"current"
+        );
+        assert_eq!(
+            fs::read(copied.join("llama-server.1.log")).expect("copy"),
+            b"older"
+        );
+        assert!(!copied.join("notes.txt").exists());
+        assert!(!copied.join("llama-server.2.log").exists());
+        assert_eq!(snapshot(&logs), before, "old logs stay where they were");
+    }
+
+    #[test]
+    fn a_source_that_changes_during_copy_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let source = dir.path().join("source.sqlite3");
+        let copy = dir.path().join("copy.sqlite3");
+        fs::write(&source, b"page 1").expect("source");
+        fs::copy(&source, &copy).expect("copy");
+        let files = [(source.clone(), copy)];
+        ensure_unchanged(&files).expect("stable");
+        fs::write(&source, b"page 1 + a write from a running app").expect("write");
+        let error = ensure_unchanged(&files).expect_err("must refuse");
+        assert!(error.contains("закройте"), "{error}");
+    }
+
+    #[test]
     fn data_survives_replacing_the_program_files() {
         // What an update does to the install folder: the NSIS uninstaller
         // deletes only the files it installed, the installer writes new ones.
         let f = fixture();
         let install = f.paths.root().parent().expect("install").to_path_buf();
         fs::write(install.join("local-ai.exe"), b"v0.2.1").expect("exe");
-        let storage = Storage::open(&f.paths.database()).expect("create");
+        let storage = Storage::open_at(&f.paths).expect("create");
         storage
             .with_conn(|conn| settings::save_theme(conn, Theme::Dark))
             .expect("theme");
@@ -375,7 +537,7 @@ mod tests {
             migrate(&f.legacy, &paths).expect("migrate"),
             Outcome::NotNeeded
         );
-        let storage = Storage::open(&paths.database()).expect("reopen");
+        let storage = Storage::open_at(&paths).expect("reopen");
         assert_eq!(
             storage.with_conn(settings::load).expect("load").theme,
             Theme::Dark

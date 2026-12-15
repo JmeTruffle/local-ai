@@ -77,6 +77,17 @@ impl StoragePaths {
         self.root.join("logs")
     }
 
+    /// Server logs copied from the AppData folder of v0.2.0.
+    pub fn legacy_logs(&self) -> PathBuf {
+        self.logs().join("appdata-v0.2.0")
+    }
+
+    /// Working copies of external engines' caches (e.g. the CUDA JIT cache
+    /// of the managed `llama-server`), redirected here from the user profile.
+    pub fn gpu_cache(&self) -> PathBuf {
+        self.root.join("cache").join("cuda")
+    }
+
     /// WebView2 user data folder (Local Storage, cache, crash dumps).
     pub fn webview(&self) -> PathBuf {
         self.root.join("webview")
@@ -146,6 +157,8 @@ mod tests {
             paths.webview(),
             paths.temp(),
             paths.backups(),
+            paths.legacy_logs(),
+            paths.gpu_cache(),
         ] {
             assert!(path.starts_with(paths.root()), "{}", path.display());
         }

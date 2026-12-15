@@ -54,12 +54,18 @@ jobs:
         run: cargo test --locked --features fake-server
       - name: Build NSIS installer (unsigned)
         run: npx tauri build --bundles nsis -- --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-ai-windows-x64-nsis
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Installer keeps data next to the app (install, update, run, uninstall)
         shell: pwsh
         timeout-minutes: 10
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
           $dir = Join-Path $env:RUNNER_TEMP 'Программы с пробелами\Local AI'
           $legacyWebview = Join-Path $env:LOCALAPPDATA 'com.jmetruffle.localai'
           function Run($file, [string[]]$arguments) {
@@ -98,9 +104,100 @@ jobs:
           Run "$dir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$dir")
           if (Test-Path "$dir\data") { throw 'data kept although deletion was requested' }
           Write-Output 'installer data checks passed'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Real upgrade path of the owner: v0.2.0 installed in the default folder on C:
+      # with its data in %APPDATA%, then v0.2.1 installed into another drive.
+      - name: Check out v0.2.0 (last release with data in AppData)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: local-ai-windows-x64-nsis
-          path: src-tauri/target/release/bundle/nsis/*.exe
-          if-no-files-found: error
-          retention-days: 7
+          ref: ccd8bc11096709d91d6db4cf3ee0a5fd4bc18f8f
+          path: legacy
+          persist-credentials: false
+      - name: Build v0.2.0 installer for the upgrade test
+        working-directory: legacy
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+        run: |
+          npm ci
+          npx tauri build --bundles nsis -- --locked
+      - name: Upgrade from v0.2.0 on C to another drive keeps settings
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'src-tauri/target/release/bundle/nsis'
+          $old = (Get-Item "$bundle/Local AI_0.2.0_x64-setup.exe").FullName
+          $new = (Get-ChildItem "$bundle/*-setup.exe" | Where-Object Name -NotLike '*_0.2.0_*' | Select-Object -First 1).FullName
+          $legacy = Join-Path $env:APPDATA 'com.jmetruffle.localai'
+          $oldDir = Join-Path $env:LOCALAPPDATA 'Local AI'
+          $zRoot = Join-Path $env:RUNNER_TEMP 'z-drive'
+          $externalLogs = Join-Path $env:RUNNER_TEMP 'Журналы сервера'
+          $bonsai = 'Y:\Bonsai стенд'
+          New-Item -ItemType Directory -Force $zRoot, $externalLogs | Out-Null
+          subst Z: $zRoot
+          $newDir = 'Z:\LocalAI\App'
+          function Run($file, [string[]]$arguments) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file $arguments exited with $($p.ExitCode)" }
+          }
+          function AppExe($dir) { Get-ChildItem $dir -Filter *.exe -ErrorAction SilentlyContinue | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1 }
+          function StartAndStop($exe, $waitFor) {
+            $app = Start-Process -FilePath $exe -PassThru
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline -and -not (Test-Path $waitFor)) { Start-Sleep 1 }
+            Start-Sleep 3
+            Stop-Process -Id $app.Id -Force
+            Wait-Process -Id $app.Id -ErrorAction SilentlyContinue
+            # WebView2 helpers outlive a killed host for a moment; nothing else on the runner uses WebView2.
+            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            if (-not (Test-Path $waitFor)) { throw "missing $waitFor" }
+          }
+          function Snapshot($dir) {
+            if (-not (Test-Path $dir)) { return @() }
+            Get-ChildItem $dir -Recurse -File | ForEach-Object { "$($_.FullName.Substring($dir.Length))|$((Get-FileHash $_.FullName).Hash)" } | Sort-Object
+          }
+          function Setting($db, $key) {
+            python -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('select value from settings where key=?',(sys.argv[2],)).fetchone(); print(r[0] if r else '')" $db $key
+          }
+
+          # 1. v0.2.0 in its default folder on C:, with settings chosen by the user.
+          Run $old @('/S')
+          StartAndStop (AppExe $oldDir).FullName "$legacy\local-ai.sqlite3"
+          python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)',[('theme','dark'),('runtime.install_dir',sys.argv[2]),('storage.logs_dir',sys.argv[3])]); c.commit()" "$legacy\local-ai.sqlite3" $bonsai $externalLogs
+          New-Item -ItemType Directory -Force "$legacy\logs" | Out-Null
+          Set-Content "$legacy\logs\llama-server.log" 'old server log'
+          $legacyBefore = Snapshot $legacy
+
+          # 2. What the owner does: uninstall the old version first (data kept), install v0.2.1 on Z:.
+          Run "$oldDir\uninstall.exe" @('/S', "_?=$oldDir")
+          if (AppExe $oldDir) { throw 'v0.2.0 program files still on C:' }
+          $started = Get-Date
+          Run $new @('/S', "/D=$newDir")
+          StartAndStop (AppExe $newDir).FullName "$newDir\data\webview\EBWebView"
+
+          # 3. Settings and user-chosen folders arrived; the old copy is unchanged.
+          $db = "$newDir\data\local-ai.sqlite3"
+          if ((Setting $db 'theme') -ne 'dark') { throw 'theme not migrated' }
+          if ((Setting $db 'runtime.install_dir') -ne $bonsai) { throw 'Bonsai folder not kept' }
+          if ((Setting $db 'storage.logs_dir') -ne $externalLogs) { throw 'chosen logs folder not kept' }
+          if ((Get-Content "$newDir\data\logs\appdata-v0.2.0\llama-server.log") -ne 'old server log') { throw 'old logs not copied' }
+          $legacyAfter = Snapshot $legacy | Where-Object { $_ -notlike '\local-ai-data-moved.txt|*' }
+          if (Compare-Object $legacyBefore $legacyAfter) { throw 'old AppData data changed' }
+          if (-not (Test-Path "$legacy\local-ai-data-moved.txt")) { throw 'old folder not marked as moved' }
+
+          # 4. Nothing else of ours written outside Z:\LocalAI\App after the install.
+          $outside = foreach ($root in $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData) {
+            Get-ChildItem $root -Recurse -Force -ErrorAction SilentlyContinue |
+              Where-Object { $_.LastWriteTime -gt $started -and $_.FullName -match 'localai|Local AI' } |
+              # Documented exceptions (ADR 0002, section 6): Start menu shortcut, the moved-marker in the old folder.
+              Where-Object { $_.FullName -notlike '*\Start Menu\*' -and $_.FullName -ne "$legacy\local-ai-data-moved.txt" -and $_.FullName -ne $legacy }
+          }
+          if ($outside) { $outside.FullName; throw 'app data written outside the install folder' }
+
+          # 5. Deleting the new data on purpose does not bring back the old copy.
+          Remove-Item -Recurse -Force "$newDir\data"
+          StartAndStop (AppExe $newDir).FullName "$newDir\data\local-ai.sqlite3"
+          if ((Setting "$newDir\data\local-ai.sqlite3" 'theme') -eq 'dark') { throw 'stale AppData copy restored' }
+          if (-not (Test-Path "$legacy\local-ai.sqlite3")) { throw 'old data deleted automatically' }
+          subst Z: /D
+          Write-Output 'upgrade checks passed'

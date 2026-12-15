@@ -20,7 +20,7 @@ use super::logs::{LogSink, LogTail, MAX_LINE_BYTES};
 use super::ports::{self, ProcessIdentity};
 use super::preflight::{self, PreflightReport};
 use super::process::{self, CaptureError, ProcessHandle};
-use super::profile::{self, ApiKey, LaunchSpec, ModelProfile};
+use super::profile::{self, ApiKey, LaunchSpec, ModelProfile, ServerDirs};
 
 #[derive(Debug, Clone)]
 pub struct SupervisorConfig {
@@ -45,8 +45,9 @@ impl Default for SupervisorConfig {
 pub struct StartRequest {
     pub install_root: PathBuf,
     pub profile: ModelProfile,
-    /// Working directory of the server: the application data folder.
-    pub work_dir: PathBuf,
+    /// Working, temporary and GPU cache folders of the server, all inside
+    /// the application data folder.
+    pub dirs: ServerDirs,
     pub logs_dir: Option<PathBuf>,
     pub acknowledge_warnings: bool,
 }
@@ -835,7 +836,20 @@ async fn prepare(
     if *cancel.borrow() {
         return PrepareOutcome::failed(cancelled());
     }
-    let base = profile::base_command(&install, &request.work_dir, |name| std::env::var_os(name));
+    let dirs = request.dirs.clone();
+    let created = tokio::task::spawn_blocking(move || {
+        [&dirs.work, &dirs.temp, &dirs.gpu_cache]
+            .into_iter()
+            .try_for_each(std::fs::create_dir_all)
+    })
+    .await;
+    if let Ok(Err(error)) | Err(error) = created.map_err(std::io::Error::other) {
+        return PrepareOutcome::failed(Failure::new(
+            FailureCode::Internal,
+            format!("Не удалось создать рабочие папки сервера: {error}"),
+        ));
+    }
+    let base = profile::base_command(&install, &request.dirs, |name| std::env::var_os(name));
 
     let print = fingerprint(&install);
     let cached = cache.lock().ok().and_then(|guard| {

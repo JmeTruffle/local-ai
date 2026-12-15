@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::error::{ErrorCode, IpcError};
 use crate::runtime::install::{self, InstallSummary};
-use crate::runtime::profile::ModelProfile;
+use crate::runtime::profile::{ModelProfile, ServerDirs};
 use crate::runtime::supervisor::StartRequest;
 use crate::state::AppState;
 use crate::storage::paths::StoragePaths;
@@ -177,16 +177,17 @@ pub fn start_request(
     acknowledge_warnings: bool,
 ) -> Result<StartRequest, IpcError> {
     let storage = storage(state)?;
-    let work_dir = state
-        .paths
-        .as_ref()
-        .map(|p| p.root().to_path_buf())
-        .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::StorageUnavailable,
-                "Папка данных приложения не определена",
-            )
-        })?;
+    let paths = state.paths.as_ref().ok_or_else(|| {
+        IpcError::new(
+            ErrorCode::StorageUnavailable,
+            "Папка данных приложения не определена",
+        )
+    })?;
+    let dirs = ServerDirs {
+        work: paths.root().to_path_buf(),
+        temp: paths.temp(),
+        gpu_cache: paths.gpu_cache(),
+    };
     let (install_dir, active, logs_dir) = storage
         .with_conn(|conn| {
             Ok((
@@ -218,7 +219,7 @@ pub fn start_request(
     Ok(StartRequest {
         install_root: PathBuf::from(install_root),
         profile,
-        work_dir,
+        dirs,
         logs_dir,
         acknowledge_warnings,
     })

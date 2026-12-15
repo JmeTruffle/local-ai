@@ -54,7 +54,7 @@ fn open_state(legacy_dir: Option<PathBuf>) -> Result<AppState, PathsError> {
     };
     let storage = match migrated
         .map_err(|e| e.to_string())
-        .and_then(|_| Storage::open(&paths.database()).map_err(|e| e.to_string()))
+        .and_then(|_| Storage::open_at(&paths).map_err(|e| e.to_string()))
     {
         Ok(storage) => StorageState::Ready(storage),
         Err(reason) => {
