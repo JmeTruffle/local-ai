@@ -12,20 +12,24 @@ Gate: фактический отчёт, список prerequisites и безо�
 - Отложено до соответствующих этапов (ручная проверка владельцем): WebView2 Runtime (этап 1, при первом запуске сборки), NVML (этап 4), CLI-флаги `llama-server --help` (этап 2). Read-only `scripts/windows-preflight.ps1` на Windows ещё не запускался.
 - Предложения: окружения и хранение — `docs/decisions/0001-foundation.md`; план и критерии этапа 1 — `docs/STAGE1_PLAN.md`.
 
-## 1. Desktop foundation — in progress
+## 1. Desktop foundation — реализован, ожидает решения владельца о закрытии и merge PR #1
 Tauri 2, Rust, React/TS/Vite, выбранный UI stack, минимальная оболочка, theme, typed IPC с одним реальным системным запросом, SQLite migrations, error handling, документация и quality scripts. Без моковых чатов/метрик в production, без agent/network реализации.
 Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна Windows и проверка persistence. Если toolchain не установлен — честно отметить blocker.
 
-**Факт на 2026-12-15 — in progress (реализация в PR, Windows-проверки и ручная приёмка не выполнены).**
+**Факт на 2026-12-15.** Автоматические проверки пройдены на Linux и Windows CI; ручная проверка владельцем на ПК выполнена частично (см. ниже).
 - Облачный Linux-контейнер: `npm run check` (typecheck, lint, format, 26 Vitest-тестов, build) — exit 0; `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (15 тестов) — exit 0.
 - Linux smoke (Xvfb, release build без bundle): окно открывается, IPC и capabilities работают, тема сохраняется после перезапуска, повреждённый файл БД остаётся побайтно неизменным и показывается как ошибка. Это не Windows acceptance.
 - CI `ubuntu-latest` (PR #1, commit 6e974cc): Frontend и Rust (fmt/clippy/test) — success.
 - CI `windows-latest` (PR #1, commit 6e974cc, запуск по метке после подтверждения нулевого бюджета): `npm test`, `npm run build`, `cargo clippy -D warnings`, `cargo test`, `tauri build --bundles nsis` — success; NSIS-установщик сохранён как артефакт run 49597483755 (7 дней).
-- Ожидает: ручная проверка владельцем на ПК (установка, окно, DPI 100/125/150%, тема после перезапуска, idle RAM/CPU с WebView2).
+- Ручная проверка владельцем на ПК (Windows 11 x64, 2026-12-15, источник — отчёт владельца): установщик v0.1.0 устанавливается, приложение запускается, интерфейс работает, настройки доступны; «О приложении»: SQLite 3.55.0, версия схемы 1.
+- Предварительный замер владельца в Диспетчере задач (группа Local AI): RAM 3,9 МБ, CPU 0%, Disk 0 МБ/с, Network 0 Мбит/с. 3,9 МБ — **не** суммарное потребление: не включает дочерние процессы WebView2. Полный замер дерева процессов — `scripts/measure-app-memory.ps1` (на Windows ещё не запускался).
+- Не подтверждено на Windows: сохранение темы после перезапуска, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
+- Итоговый отчёт: `docs/STAGE1_REPORT.md`.
 
-## 2. Runtime lifecycle + Bonsai — pending
+## 2. Runtime lifecycle + Bonsai — pending (план: `docs/STAGE2_PLAN.md`, ожидает утверждения)
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
-Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes.
+Защита от дублей (требование владельца, 2026-12-15): только один экземпляр приложения (второй запуск активирует первое окно и завершается); не более одного LLM-процесса, запущенного приложением; не запускать managed-сервер, если порт занят или уже работает llama-server, не принадлежащий приложению; повторные/параллельные команды start/stop не создают второй процесс.
+Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes, второй экземпляр приложения не запускает второй сервер.
 
 ## 3. Chat vertical slice — pending
 Streaming API, cancellation, request IDs, сохранение истории, безопасный Markdown/code, reasoning при поддержке, context usage, settings. Простейшая полезная версия чата без интернета.
