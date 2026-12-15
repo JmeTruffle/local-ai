@@ -1,0 +1,28 @@
+{
+  "appInfoReady": {
+    "appVersion": "0.1.0",
+    "os": "windows",
+    "arch": "x86_64",
+    "dataDir": "C:\\Users\\Пользователь\\AppData\\Roaming\\com.jmetruffle.localai",
+    "sqliteVersion": "3.51.0",
+    "storage": {
+      "state": "ready",
+      "databasePath": "C:\\Users\\Пользователь\\AppData\\Roaming\\com.jmetruffle.localai\\local-ai.sqlite3",
+      "schemaVersion": 1
+    }
+  },
+  "appInfoUnavailable": {
+    "appVersion": "0.1.0",
+    "os": "windows",
+    "arch": "x86_64",
+    "dataDir": null,
+    "sqliteVersion": "3.51.0",
+    "storage": {
+      "state": "unavailable",
+      "databasePath": null,
+      "reason": "cannot resolve application data directory"
+    }
+  },
+  "settings": { "theme": "dark" },
+  "error": { "code": "INVALID_ARGUMENT", "message": "unsupported theme \"purple\"" }
+}

@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+
+import contract from "./contract.fixture.json";
+import { parseAppInfo, parseSettings, toIpcError } from "./dto";
+
+describe("IPC contract (shared with Rust tests)", () => {
+  it("parses the ready app info payload", () => {
+    expect(parseAppInfo(contract.appInfoReady)).toEqual(contract.appInfoReady);
+  });
+
+  it("parses the unavailable app info payload", () => {
+    expect(parseAppInfo(contract.appInfoUnavailable)).toEqual(contract.appInfoUnavailable);
+  });
+
+  it("parses settings and backend errors", () => {
+    expect(parseSettings(contract.settings)).toEqual({ theme: "dark" });
+    expect(toIpcError(contract.error)).toEqual(contract.error);
+  });
+});
+
+describe("validators reject malformed payloads", () => {
+  it.each([null, "dark", [], {}, { theme: "purple" }, { theme: "Dark" }, { theme: 1 }])(
+    "parseSettings(%j) is null",
+    (payload) => {
+      expect(parseSettings(payload)).toBeNull();
+    },
+  );
+
+  it("rejects app info with a missing or retyped field", () => {
+    const { appVersion: _omit, ...missing } = contract.appInfoReady;
+    expect(parseAppInfo(missing)).toBeNull();
+    expect(parseAppInfo({ ...contract.appInfoReady, dataDir: 42 })).toBeNull();
+    expect(
+      parseAppInfo({
+        ...contract.appInfoReady,
+        storage: { state: "ready", databasePath: "x", schemaVersion: 1.5 },
+      }),
+    ).toBeNull();
+    expect(parseAppInfo({ ...contract.appInfoReady, storage: { state: "broken" } })).toBeNull();
+  });
+
+  it("maps unknown rejections to IPC_FAILURE without trusting their code", () => {
+    expect(toIpcError("command set_theme not allowed by ACL")).toEqual({
+      code: "IPC_FAILURE",
+      message: "command set_theme not allowed by ACL",
+    });
+    expect(toIpcError({ code: "SOMETHING_ELSE", message: "x" }).code).toBe("IPC_FAILURE");
+    expect(toIpcError(new Error("boom"))).toEqual({ code: "IPC_FAILURE", message: "boom" });
+    expect(toIpcError(undefined).code).toBe("IPC_FAILURE");
+  });
+});
