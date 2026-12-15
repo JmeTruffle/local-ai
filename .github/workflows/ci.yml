@@ -96,6 +96,6 @@ jobs:
       - working-directory: src-tauri
         run: cargo fmt --check
       - working-directory: src-tauri
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets --features fake-server -- -D warnings
       - working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test --locked --features fake-server

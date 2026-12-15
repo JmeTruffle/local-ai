@@ -12,7 +12,7 @@ Gate: фактический отчёт, список prerequisites и безо�
 - Отложено до соответствующих этапов (ручная проверка владельцем): WebView2 Runtime (этап 1, при первом запуске сборки), NVML (этап 4), CLI-флаги `llama-server --help` (этап 2). Read-only `scripts/windows-preflight.ps1` на Windows ещё не запускался.
 - Предложения: окружения и хранение — `docs/decisions/0001-foundation.md`; план и критерии этапа 1 — `docs/STAGE1_PLAN.md`.
 
-## 1. Desktop foundation — реализован, ожидает решения владельца о закрытии и merge PR #1
+## 1. Desktop foundation — done с оговорками (PR #1 merged 2026-12-15 с согласия владельца; часть ручных проверок перенесена в приёмку v0.2.0)
 Tauri 2, Rust, React/TS/Vite, выбранный UI stack, минимальная оболочка, theme, typed IPC с одним реальным системным запросом, SQLite migrations, error handling, документация и quality scripts. Без моковых чатов/метрик в production, без agent/network реализации.
 Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна Windows и проверка persistence. Если toolchain не установлен — честно отметить blocker.
 
@@ -23,13 +23,21 @@ Gate: typecheck/lint/tests/build, Rust fmt/clippy/tests; запуск окна W
 - CI `windows-latest` (PR #1, commit 6e974cc, запуск по метке после подтверждения нулевого бюджета): `npm test`, `npm run build`, `cargo clippy -D warnings`, `cargo test`, `tauri build --bundles nsis` — success; NSIS-установщик сохранён как артефакт run 49597483755 (7 дней).
 - Ручная проверка владельцем на ПК (Windows 11 x64, 2026-12-15, источник — отчёт владельца): установщик v0.1.0 устанавливается, приложение запускается, интерфейс работает, настройки доступны; «О приложении»: SQLite 3.55.0, версия схемы 1.
 - Предварительный замер владельца в Диспетчере задач (группа Local AI): RAM 3,9 МБ, CPU 0%, Disk 0 МБ/с, Network 0 Мбит/с. 3,9 МБ — **не** суммарное потребление: не включает дочерние процессы WebView2. Полный замер дерева процессов — `scripts/measure-app-memory.ps1` (на Windows ещё не запускался).
-- Не подтверждено на Windows: сохранение темы после перезапуска, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
+- **Не выполнено (перенесено решением владельца в приёмку v0.2.0, не отмечать заранее):** сохранение темы после перезапуска на Windows, вид при DPI 100/125/150%, private working set и CPU приложения вместе с WebView2 за 60 с.
 - Итоговый отчёт: `docs/STAGE1_REPORT.md`.
 
-## 2. Runtime lifecycle + Bonsai — pending (итоговый план: `docs/STAGE2_PLAN.md`, флаги сверены с `--help` сборки b12368; ожидает утверждения)
+## 2. Runtime lifecycle + Bonsai — done с оговорками (основная ручная приёмка v0.2.0 пройдена владельцем 2026-12-15, merge PR #2 разрешён; часть ручных проверок перенесена в приёмку этапа 2.1) (план: `docs/STAGE2_PLAN.md`)
 Импорт существующей установки и профиля; validation; managed/external modes; supervisor, logs, health, cancel startup, shutdown, port conflict, resource preflight. Проверить реальные флаги, не менять Bonsai. Auto-start только по сохранённой настройке.
 Защита от дублей (требование владельца, 2026-12-15): только один экземпляр приложения (второй запуск активирует первое окно и завершается); не более одного LLM-процесса, запущенного приложением; не запускать managed-сервер, если порт занят или уже работает llama-server, не принадлежащий приложению; повторные/параллельные команды start/stop не создают второй процесс.
 Gate: ручной start/stop/restart, external server untouched, error handling, отсутствие owned orphan processes, второй экземпляр приложения не запускает второй сервер.
+
+
+**Факт на 2026-12-15.** Автоматические проверки пройдены на Linux и Windows CI; основная ручная приёмка на ПК владельца пройдена. Подробно: `docs/STAGE2_REPORT.md`.
+- Облачный Linux-контейнер: `npm run check` (49 тестов), Rust fmt/clippy/test (77 unit + 15 integration с fake-сервером) — exit 0; Xvfb smoke release-сборки.
+- CI `windows-latest` (3e1a4b0, run 49654715666): 75 unit + 16 integration, NSIS `Local AI_0.2.0_x64-setup.exe` — success.
+- Первая попытка приёмки остановлена ошибкой: не находился проектор `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf`. Исправлено в 3e1a4b0 (поиск по `start_llama_server.ps1`, проверка GGUF `clip`, русские сообщения об ошибках).
+- Ручная приёмка владельцем (Windows 11 x64, исправленная v0.2.0): обнаружение Bonsai и vision-проектора; запуск профилей 8K и 16K; штатная остановка; освобождение порта 8080 и VRAM; отмена запуска на предупреждении preflight; автозапуск модели; проверки авторизации API и CORS для профиля 8K; single instance (одно окно при повторном запуске).
+- **Не подтверждено вручную (перенесено в приёмку v0.2.1/v0.2.2, не отмечать выполненным):** установка поверх v0.1.0 с копией `.v1.bak`; авторизация/CORS для профиля 16K; остановка во время загрузки модели; подключение к серверу штатного скрипта и отключение без его остановки; завершение `llama-server` через Job Object при убийстве Local AI; отсутствие содержимого промптов в журнале сервера; неизменность файлов `Z:\LocalAI\Bonsai-demo`; shared GPU memory; из этапа 1 — тема после перезапуска, DPI 100/125/150 %, `scripts/measure-app-memory.ps1`.
 
 ## 3. Chat vertical slice — pending
 Streaming API, cancellation, request IDs, сохранение истории, безопасный Markdown/code, reasoning при поддержке, context usage, settings. Простейшая полезная версия чата без интернета.

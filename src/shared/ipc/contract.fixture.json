@@ -23,6 +23,95 @@
       "reason": "cannot resolve application data directory"
     }
   },
-  "settings": { "theme": "dark" },
-  "error": { "code": "INVALID_ARGUMENT", "message": "unsupported theme \"purple\"" }
+  "settings": {
+    "theme": "dark"
+  },
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "Неподдерживаемая тема \"purple\""
+  },
+  "runtimeOverview": {
+    "settings": {
+      "install": {
+        "root": "Z:\\LocalAI\\Bonsai-demo",
+        "summary": {
+          "root": "Z:\\LocalAI\\Bonsai-demo",
+          "release": "prism-b12368-cefef7c cuda-13.3",
+          "modelFile": "Bonsai-27B-PTQ1_0-mtp.gguf",
+          "modelBytes": 6200000000,
+          "mmprojFile": "mmproj-Q8_0.gguf"
+        },
+        "error": null
+      },
+      "profiles": [
+        {
+          "id": "bonsai-8k",
+          "name": "Bonsai 8K",
+          "ctxSize": 8192,
+          "gpuLayers": 99,
+          "parallel": 1,
+          "cacheRamMib": 0,
+          "port": 8080
+        }
+      ],
+      "activeProfileId": "bonsai-8k",
+      "autostart": false,
+      "logsDir": "C:\\Users\\Пользователь\\AppData\\Roaming\\com.jmetruffle.localai\\logs",
+      "logsDirIsDefault": true
+    },
+    "runtime": {
+      "seq": 7,
+      "generation": 2,
+      "state": {
+        "state": "ready",
+        "profileId": "bonsai-8k",
+        "port": 8080,
+        "pid": 4242,
+        "checks": {
+          "authEnforced": true,
+          "corsRestricted": true,
+          "modelPathMatches": true,
+          "ctxSize": 8192
+        }
+      },
+      "preflight": {
+        "blockers": [],
+        "warnings": [
+          {
+            "code": "LOW_RAM",
+            "message": "only 1.5 GiB of RAM available"
+          }
+        ],
+        "memory": {
+          "ramAvailableBytes": 1610612736,
+          "ramTotalBytes": 17179869184,
+          "vramFreeBytes": null,
+          "vramTotalBytes": null,
+          "vramUnavailableReason": "NVML: library not found"
+        },
+        "externalServerPort": null
+      },
+      "build": {
+        "version": "0.7.0-dev (build 12368, commit cefef7c9d)",
+        "build": 12368,
+        "commit": "cefef7c9d"
+      }
+    }
+  },
+  "runtimeFailed": {
+    "seq": 3,
+    "generation": 1,
+    "state": {
+      "state": "failed",
+      "code": "TERMINATION_UNCONFIRMED",
+      "message": "not confirmed",
+      "processAlive": true
+    },
+    "preflight": null,
+    "build": null
+  },
+  "runtimeError": {
+    "code": "PREVIOUS_PROCESS_RUNNING",
+    "message": "Предыдущий процесс сервера ещё не завершился"
+  }
 }

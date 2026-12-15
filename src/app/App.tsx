@@ -1,3 +1,4 @@
+import { RuntimeScreen } from "@/features/runtime/RuntimeScreen";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
 
 export function App() {
@@ -7,6 +8,9 @@ export function App() {
         <span className="text-sm font-semibold">Local AI</span>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-2xl px-6 pt-8">
+          <RuntimeScreen />
+        </div>
         <SettingsScreen />
       </main>
     </div>

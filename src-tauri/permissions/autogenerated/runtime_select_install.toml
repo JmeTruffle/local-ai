@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-select-install"
+description = "Enables the runtime_select_install command without any pre-configured scope."
+commands.allow = ["runtime_select_install"]
+
+[[permission]]
+identifier = "deny-runtime-select-install"
+description = "Denies the runtime_select_install command without any pre-configured scope."
+commands.deny = ["runtime_select_install"]

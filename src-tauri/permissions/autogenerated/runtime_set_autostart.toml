@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-set-autostart"
+description = "Enables the runtime_set_autostart command without any pre-configured scope."
+commands.allow = ["runtime_set_autostart"]
+
+[[permission]]
+identifier = "deny-runtime-set-autostart"
+description = "Denies the runtime_set_autostart command without any pre-configured scope."
+commands.deny = ["runtime_set_autostart"]

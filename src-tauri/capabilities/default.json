@@ -1,7 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: only the application's own commands, no core or plugin permissions.",
+  "description": "Main window: the application's own commands plus listening to its own events. No shell, file system, dialog or HTTP permissions.",
   "windows": ["main"],
-  "permissions": ["allow-get-app-info", "allow-get-settings", "allow-set-theme"]
+  "permissions": [
+    "allow-get-app-info",
+    "allow-get-settings",
+    "allow-set-theme",
+    "allow-runtime-overview",
+    "allow-runtime-select-install",
+    "allow-runtime-set-profile",
+    "allow-runtime-set-autostart",
+    "allow-runtime-select-logs-dir",
+    "allow-runtime-reset-logs-dir",
+    "allow-runtime-start",
+    "allow-runtime-stop",
+    "allow-runtime-connect-external",
+    "allow-runtime-disconnect",
+    "allow-runtime-log-tail",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

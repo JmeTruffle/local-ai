@@ -125,7 +125,7 @@ mod contract_tests {
         assert_eq!(settings, fixture("settings"));
         let error = serde_json::to_value(IpcError::new(
             ErrorCode::InvalidArgument,
-            "unsupported theme \"purple\"",
+            "Неподдерживаемая тема \"purple\"",
         ))
         .expect("error");
         assert_eq!(error, fixture("error"));

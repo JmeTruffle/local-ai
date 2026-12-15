@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-reset-logs-dir"
+description = "Enables the runtime_reset_logs_dir command without any pre-configured scope."
+commands.allow = ["runtime_reset_logs_dir"]
+
+[[permission]]
+identifier = "deny-runtime-reset-logs-dir"
+description = "Denies the runtime_reset_logs_dir command without any pre-configured scope."
+commands.deny = ["runtime_reset_logs_dir"]
