@@ -51,6 +51,16 @@ pub struct UpdateError {
     pub message: String,
 }
 
+impl From<signature::SignatureError> for UpdateError {
+    fn from(error: signature::SignatureError) -> Self {
+        let code = match error {
+            signature::SignatureError::Invalid(_) => UpdateErrorCode::SignatureInvalid,
+            signature::SignatureError::VersionMismatch(_) => UpdateErrorCode::SignedVersionMismatch,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
 impl UpdateError {
     pub fn new(code: UpdateErrorCode, message: impl Into<String>) -> Self {
         Self {

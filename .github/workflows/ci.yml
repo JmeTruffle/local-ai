@@ -17,6 +17,9 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - "rust-toolchain.toml"
+      - "CHANGELOG.md"
+      - "scripts/check-version.mjs"
+      - "tools/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -31,6 +34,9 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - "rust-toolchain.toml"
+      - "CHANGELOG.md"
+      - "scripts/check-version.mjs"
+      - "tools/**"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -43,6 +49,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Debug info made the Linux target dir fill the runner disk; tests do not need it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   frontend:
@@ -58,6 +67,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Versions agree and CHANGELOG has the section
+        run: node scripts/check-version.mjs
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
@@ -85,8 +96,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: cargo-linux-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
-          restore-keys: cargo-linux-
+          # No restore-keys: an older target dir would add stale artifacts on top of a new build.
+          key: cargo-linux-nodebug-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -99,3 +110,6 @@ jobs:
         run: cargo clippy --locked --all-targets --features fake-server -- -D warnings
       - working-directory: src-tauri
         run: cargo test --locked --features fake-server
+      # The release check builds src-tauri/src/updater/signature.rs on its own.
+      - working-directory: tools/verify-update
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked

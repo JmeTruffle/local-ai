@@ -2,17 +2,24 @@
 //! `tauri-plugin-updater` (`verify_signature`, `requireSignedVersion`): the
 //! signature must come from our public key and its trusted comment must name
 //! exactly the announced version. The plugin checks again in `install`.
-//! Kept separate so the release `verify` job and tests use the same code.
+//! Self-contained (no other crate modules) so the release `verify` job
+//! builds the same file into `tools/verify-update` instead of a copy.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 
-use super::{UpdateError, UpdateErrorCode};
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SignatureError {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("Пакет подписан не для версии {0}")]
+    VersionMismatch(Version),
+}
 
-fn invalid(message: &str) -> UpdateError {
-    UpdateError::new(UpdateErrorCode::SignatureInvalid, message)
+fn invalid(message: &'static str) -> SignatureError {
+    SignatureError::Invalid(message)
 }
 
 fn decode(base64: &str) -> Option<String> {
@@ -27,7 +34,7 @@ pub fn verify(
     signature: &str,
     data: &[u8],
     version: &Version,
-) -> Result<(), UpdateError> {
+) -> Result<(), SignatureError> {
     let public_key = decode(pubkey)
         .and_then(|text| PublicKey::decode(&text).ok())
         .ok_or_else(|| invalid("Открытый ключ обновлений в сборке повреждён"))?;
@@ -46,10 +53,7 @@ pub fn verify(
         .and_then(|v| Version::parse(v).ok());
     match signed {
         Some(signed) if &signed == version => Ok(()),
-        _ => Err(UpdateError::new(
-            UpdateErrorCode::SignedVersionMismatch,
-            format!("Пакет подписан не для версии {version}"),
-        )),
+        _ => Err(SignatureError::VersionMismatch(version.clone())),
     }
 }
 
@@ -80,19 +84,19 @@ pub(crate) mod tests {
         let mut changed = PAYLOAD.to_vec();
         changed[0] ^= 1;
         let error = verify(TEST_PUBKEY, SIGNATURE, &changed, &v("0.2.2")).expect_err("changed");
-        assert_eq!(error.code, UpdateErrorCode::SignatureInvalid);
+        assert!(matches!(error, SignatureError::Invalid(_)));
         let error = verify(TEST_PUBKEY, OTHER_KEY, PAYLOAD, &v("0.2.2")).expect_err("other key");
-        assert_eq!(error.code, UpdateErrorCode::SignatureInvalid);
+        assert!(matches!(error, SignatureError::Invalid(_)));
         let error = verify(TEST_PUBKEY, "not base64!", PAYLOAD, &v("0.2.2")).expect_err("garbage");
-        assert_eq!(error.code, UpdateErrorCode::SignatureInvalid);
+        assert!(matches!(error, SignatureError::Invalid(_)));
     }
 
     #[test]
     fn signed_version_must_match_and_be_present() {
         let error =
             verify(TEST_PUBKEY, SIGNATURE, PAYLOAD, &v("0.2.3")).expect_err("other version");
-        assert_eq!(error.code, UpdateErrorCode::SignedVersionMismatch);
+        assert!(matches!(error, SignatureError::VersionMismatch(_)));
         let error = verify(TEST_PUBKEY, NO_VERSION, PAYLOAD, &v("0.2.2")).expect_err("no version");
-        assert_eq!(error.code, UpdateErrorCode::SignedVersionMismatch);
+        assert!(matches!(error, SignatureError::VersionMismatch(_)));
     }
 }

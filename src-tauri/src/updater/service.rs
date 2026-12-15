@@ -574,7 +574,12 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
     async fn verify(&self, offer: &Offer, bytes: Vec<u8>) -> Result<Vec<u8>, UpdateError> {
         let pubkey = self.config.pubkey.clone();
         let (sig, version) = (offer.signature.clone(), offer.version.clone());
-        blocking(move || signature::verify(&pubkey, &sig, &bytes, &version).map(|()| bytes)).await?
+        blocking(move || {
+            signature::verify(&pubkey, &sig, &bytes, &version)
+                .map(|()| bytes)
+                .map_err(UpdateError::from)
+        })
+        .await?
     }
 
     pub fn cancel_download(&self) -> UpdateStatus {

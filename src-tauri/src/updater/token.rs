@@ -63,8 +63,9 @@ fn store_error(action: &str) -> UpdateError {
 }
 
 /// Windows Credential Manager, generic credential
-/// `com.jmetruffle.localai.github-updates`, persisted for this user on this
-/// computer only (not roaming).
+/// `com.jmetruffle.localai/github-updates` (the name `cmdkey /generic:` in
+/// docs/RELEASES.md uses), persisted for this user on this computer only
+/// (not roaming).
 #[cfg(windows)]
 pub struct CredentialManager {
     entry: keyring_core::Entry,
@@ -74,11 +75,14 @@ pub struct CredentialManager {
 impl CredentialManager {
     const SERVICE: &str = "com.jmetruffle.localai";
     const USER: &str = "github-updates";
+    const TARGET: &str = "com.jmetruffle.localai/github-updates";
 
     pub fn open() -> Result<Self, UpdateError> {
-        let store = windows_native_keyring_store::Store::new()
-            .map_err(|_| store_error("открыть хранилище для"))?;
-        let modifiers = std::collections::HashMap::from([("persistence", "Local")]);
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            windows_native_keyring_store::Store::new()
+                .map_err(|_| store_error("открыть хранилище для"))?;
+        let modifiers =
+            std::collections::HashMap::from([("persistence", "Local"), ("target", Self::TARGET)]);
         let entry = keyring_core::Entry::new_in_store_with_modifiers(
             &store,
             Self::SERVICE,
@@ -99,7 +103,8 @@ impl TokenStore for CredentialManager {
                 // A damaged or foreign value is treated as "no token", not sent anywhere.
                 Ok(Token::parse(&raw).ok())
             }
-            Err(keyring_core::Error::NoEntry) => Ok(None),
+            // Not UTF-16 text (written by another tool): not a token of ours.
+            Err(keyring_core::Error::NoEntry | keyring_core::Error::BadEncoding(_)) => Ok(None),
             Err(_) => Err(store_error("прочитать")),
         }
     }

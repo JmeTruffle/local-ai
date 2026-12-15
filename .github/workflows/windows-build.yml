@@ -60,6 +60,35 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Signing mechanism with a temporary test key (never stored)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A throwaway key pair made for this run only, as in docs/RELEASES.md: proves that
+          # `tauri signer sign --app-version` output passes the app's own signature check.
+          $version = node scripts/check-version.mjs
+          $setup = (Get-Item "src-tauri/target/release/bundle/nsis/Local AI_${version}_x64-setup.exe").FullName
+          $keys = Join-Path $env:RUNNER_TEMP 'throwaway-signing'
+          New-Item -ItemType Directory -Force $keys | Out-Null
+          $password = [guid]::NewGuid().ToString()
+          npx tauri signer generate --ci -w "$keys\test.key" -p $password
+          if ($LASTEXITCODE -ne 0) { throw 'key generation failed' }
+          npx tauri signer sign -f "$keys\test.key" -p $password --app-version $version $setup
+          if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable
+          $conf.plugins.updater.pubkey = (Get-Content "$keys\test.key.pub" -Raw).Trim()
+          $conf | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 "$keys\conf.json"
+          cargo build --locked --release --manifest-path tools/verify-update/Cargo.toml
+          $tool = 'tools/verify-update/target/release/verify-update.exe'
+          & $tool "$keys\conf.json" $setup "$setup.sig" $version
+          if ($LASTEXITCODE -ne 0) { throw 'valid signature rejected' }
+          & $tool "$keys\conf.json" $setup "$setup.sig" '9.9.9'
+          if ($LASTEXITCODE -eq 0) { throw 'signature accepted for another version' }
+          & $tool src-tauri/tauri.conf.json $setup "$setup.sig" $version
+          if ($LASTEXITCODE -eq 0) { throw 'signature from a foreign key or the test key accepted' }
+          Remove-Item -Recurse -Force $keys, "$setup.sig"
+          Write-Output 'signing mechanism checks passed'
       - name: Installer keeps data next to the app (install, update, run, uninstall)
         shell: pwsh
         timeout-minutes: 10
