@@ -122,8 +122,12 @@ jobs:
       - name: Upgrade from v0.2.0 on C to another drive keeps settings
         shell: pwsh
         timeout-minutes: 15
+        env:
+          # Settings hold Cyrillic paths; the runner console defaults to cp1252.
+          PYTHONUTF8: "1"
         run: |
           $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           $bundle = 'src-tauri/target/release/bundle/nsis'
           $old = (Get-Item "$bundle/Local AI_0.2.0_x64-setup.exe").FullName
           $new = (Get-ChildItem "$bundle/*-setup.exe" | Where-Object Name -NotLike '*_0.2.0_*' | Select-Object -First 1).FullName
