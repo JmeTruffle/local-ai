@@ -31,6 +31,19 @@
 - **Тестовые ключи до production.** Механизм подписи проверяется на временных тестовых ключах. Они создаются в рамках теста и не являются production-секретами, не сохраняются в Git и не используются для релизов.
 - **Ревью workflow.** Готовый `release.yml` предоставляется владельцу на проверку **до** добавления production-секретов. Секреты добавляются только после его утверждения.
 
+### Цепочка доверия Tauri CLI в `sign` (реализовано в `release.yml`)
+1. Только `package.json` и `package-lock.json` этого коммита (sparse checkout); код репозитория в `sign` не выполняется.
+2. `npm ci --ignore-scripts`: npm сверяет каждый пакет с `integrity` (sha512) из lockfile; install-скрипты не запускаются. В lockfile: `@tauri-apps/cli` 2.13.1 и платформенный `@tauri-apps/cli-linux-x64-gnu` 2.13.1 (в нём нативный модуль, который и выполняет подпись).
+3. `npm audit signatures`: подписи реестра npm и подлинность attestation'ов всех установленных пакетов.
+4. Отдельная проверка происхождения: для `@tauri-apps/cli` и `@tauri-apps/cli-linux-x64-gnu` SLSA provenance должна указывать репозиторий `tauri-apps/tauri`, workflow `.github/workflows/publish-cli-js.yml` и GitHub-hosted runner (проверено вручную 2026-12-15 для 2.13.1: commit `e8a79864`).
+5. Ключ и пароль передаются только переменными окружения шага «Sign».
+
+Ограничение: `npm audit signatures` в облачном окружении разработки не выполнялся (доступ к TUF-репозиторию sigstore закрыт сетевой политикой); он выполняется в самом workflow. Provenance проверена по данным реестра npm.
+
+### Проверка механизма на тестовых ключах
+- Модульные тесты: подписи, сделанные `tauri signer sign --app-version` (CLI 2.13.1) тестовой парой, принимаются; изменённый пакет, чужой ключ, другая версия и подпись без версии отклоняются (`src-tauri/src/updater/signature.rs`). В Git только публичный ключ и подписи.
+- Windows CI (`windows-build.yml`): одноразовая пара ключей создаётся в запуске, установщик подписывается и проверяется `tools/verify-update`; после шага ключи удаляются.
+
 ## 2. Токен для получения обновлений на ПК
 1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
 2. Заполнить:

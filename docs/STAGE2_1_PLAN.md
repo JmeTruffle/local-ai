@@ -65,7 +65,7 @@
    - `token.rs` — Credential Manager, проверка формата, redacted `Debug`, без `Serialize`; срок действия только из заголовка GitHub.
    - `gate.rs` — `MaintenanceGate`.
    - `service.rs` — actor, состояния, расписание (~10 с после старта, затем раз в 24 ч), события `update-state`, автоустановка по условиям ADR.
-   - Тестовый режим fake-HTTP — только под feature `fake-update-server`. В production-сборке https, host, порт и лимиты не отключаются.
+   - Локальный fake-HTTP только в `#[cfg(test)]` (`Policy::local`); отдельная feature не понадобилась. В production-сборке https, host, порт и лимиты не отключаются.
 5. **IPC:**
    - `updater_status`, `updater_check`, `updater_download`, `updater_cancel_download`, `updater_install`;
    - `updater_set_auto_check`, `updater_set_auto_install`, `updater_set_token`, `updater_clear_token`;
@@ -156,9 +156,24 @@
 | Расширенная конфигурация и журнал свёрнуты по умолчанию | R | `aria-expanded=false`, раскрываются с клавиатуры |
 | UI: состояния модели, темы, DPI 100/125/150 %, 640×480 | R, M | Без обрезки и горизонтальной прокрутки |
 
+## Ход реализации PR A (факт)
+Обновляется по мере работы; «готово» здесь — реализовано и проверено автоматически, не ручная приёмка.
+- **Хранение данных (шаг 0):** готово. Windows CI: установка в путь с пробелами и кириллицей, обновление `/P /UPDATE`, удаление, `/DELETEAPPDATA`. Сценарий «v0.2.0 на C: → v0.2.1 в `Z:\LocalAI\App` (через `subst`)» добавлен в Windows CI; первый прогон упал в самом тесте (вывод кириллицы Python в cp1252), исправлено, результат — в отчёте этапа.
+- **Updater (Rust):** `updater/{http,github,signature,token,gate,service,install}.rs`.
+  - Сервис — машина состояний под одним mutex вместо отдельного actor-потока: повторный или параллельный вызов возвращает текущее состояние, mutex не удерживается через `await`. Поведение то же, что в ADR 0002, раздел 3.
+  - Подпись проверяется своим кодом на `minisign-verify` (те же правила, что `verify_signature` плагина, legacy-подписи не принимаются) до состояния `Ready` и перед установкой; `Update::install` плагина проверяет ещё раз.
+  - Токен: generic credential `com.jmetruffle.localai/github-updates` (как в `cmdkey` из `docs/RELEASES.md`), `persistence = Local` (не роуминговый), значение в памяти обнуляется (`zeroize`).
+  - TLS: rustls + `ring` (как у плагина) и хранилище сертификатов Windows (`rustls-platform-verifier`). rustls 0.23.48 пометил `ring::default_provider` устаревшим из-за отсутствия постквантового обмена ключами; альтернатива aws-lc-rs требует CMake/NASM в Windows-сборке. Использование помечено `#[allow(deprecated)]` только в `src-tauri/src/tls.rs`.
+  - `MaintenanceGate` берут `runtime_start`, `runtime_connect_external` и автозапуск.
+  - SQLite: `Storage::close()` — `wal_checkpoint(TRUNCATE)` и закрытие; при отказе соединение остаётся открытым.
+  - Остатки установщика плагина в `%TEMP%` (`Local AI-<версия>-updater-*`, только с `*-installer.exe` внутри) удаляются при следующем запуске.
+- **Публичный ключ:** в `tauri.conf.json` временно стоит **тестовый** ключ из `src-tauri/tests/fixtures/updater/test.key.pub` (приватная часть в репозиторий не попадала). `release.yml` и `tools/verify-update` отказываются работать с ним; перед выпуском v0.2.1 его заменяет production-ключ владельца.
+- **UI:** раздел «Обновления» в настройках (текущий стиль; переоформление в PR B).
+- **Релизы:** `release.yml` (на проверку владельцу, секретов нет), `tools/verify-update`, `scripts/check-version.mjs`, `CHANGELOG.md`. Механизм подписи проверяется в Windows CI на одноразовой паре ключей, созданной в самом запуске.
+
 ## Gate этапа 2.1
 - **Автоматически:**
-  - `npm run check`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (с `fake-server` и `fake-update-server`) — exit 0 в контейнере и CI;
+  - `npm run check`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (с `fake-server`), проверки `tools/verify-update` — exit 0 в контейнере и CI;
   - Windows CI — тесты и NSIS.
 - **Релизы:** draft v0.2.1 и v0.2.2 подписаны в CI, `verify` подтвердил подпись, SHA-256, версию и commit SHA.
 - **Ручная приёмка владельцем:**
