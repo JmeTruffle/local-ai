@@ -97,6 +97,7 @@ try {
   #    The legacy "theme" row is no longer read by the app and must survive untouched.
   SetSettings $db @('theme', 'light', 'ci.update_marker', 'kept')
   $record = (Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash
+  $schemaBefore = Sql $db 'PRAGMA user_version'
   Run $Update @('/P', '/UPDATE')
   if (-not (AppExe $newDir)) { throw 'update did not install into Z:\LocalAI\App' }
   if (AppExe $defaultDir) { throw 'update installed into the default folder' }
@@ -108,10 +109,12 @@ try {
   if ((Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash -ne $record) { throw 'data migrated again after the update' }
   if (Compare-Object $legacyBefore (Snapshot $legacy | Where-Object { $_ -notlike '\local-ai-data-moved.txt|*' })) { throw 'old AppData data changed by the update' }
 
-  # 5b. v0.3.0 data format (migration 0003, chats): the update added the chat tables to
-  #     the kept database. A reply left "streaming" by a crash becomes "interrupted" on the
-  #     next start, with its saved text (Cyrillic) intact.
+  # 5b. v0.3.0 data format (migration 0003, chats): the chat tables are in the kept
+  #     database (added by the update when -First is v0.2.1). A reply left "streaming"
+  #     by a crash becomes "interrupted" on the next start, its saved text intact.
   if ((Sql $db 'PRAGMA user_version') -ne '3') { throw 'chat migration not applied by the update' }
+  # From v0.2.x (schema 2) the update migrates and keeps a copy of the old database first.
+  if ($schemaBefore -eq '2' -and -not (Test-Path "$newDir\data\backups\local-ai.sqlite3.v2.bak")) { throw 'no backup of the v2 database before the chat migration' }
   Sql $db "INSERT INTO conversations(id, title, title_source) VALUES (1, 'Проверка обновления', 'auto');
     INSERT INTO messages(id, conversation_id, role, content, status) VALUES (1, 1, 'user', 'Вопрос', 'complete');
     INSERT INTO messages(id, conversation_id, parent_id, role, content, status) VALUES (2, 1, 1, 'assistant', 'Частичный ответ', 'streaming')" | Out-Null
@@ -132,7 +135,7 @@ try {
   Run "$newDir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$newDir")
   if (Test-Path "$newDir\data") { throw 'data kept although deletion was requested' }
   if (Test-Path $legacy) { throw 'old AppData folder kept although deletion was requested' }
-  Write-Output "upgrade checks passed: $(Split-Path -Leaf $First) -> $(Split-Path -Leaf $Update)"
+  Write-Output "upgrade checks passed: $(Split-Path -Leaf $First) (schema $schemaBefore) -> $(Split-Path -Leaf $Update)"
 } finally {
   subst Z: /D
 }
