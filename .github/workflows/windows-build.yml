@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# bash like release.yml; the PowerShell installer scenarios say `shell: pwsh` themselves.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: windows-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -25,7 +30,10 @@ jobs:
     name: Windows x64 (clippy, test, NSIS installer)
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'windows-build'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,13 +54,19 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run test
-      - run: npm run build
-      - working-directory: src-tauri
-        run: cargo clippy --locked --all-targets --features fake-server -- -D warnings
-      - working-directory: src-tauri
-        run: cargo test --locked --features fake-server
+      # The build part of release.yml, step for step and with the same scripts, so a
+      # release cannot fail on something this workflow does not run.
+      - name: Version, CHANGELOG, production public key (as in release.yml)
+        id: version
+        shell: bash
+        run: |
+          version=$(bash scripts/release/version.sh "$RUNNER_TEMP/notes.md")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Quality gates (same script as release.yml)
+        shell: bash
+        run: bash scripts/release/quality-gates.sh
       - name: Build NSIS installer (unsigned)
+        shell: bash
         run: npx tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -60,12 +74,22 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+      - name: SHA-256 (as in release.yml)
+        id: hash
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sha=$(bash scripts/release/package.sh "$VERSION" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/out")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unsigned
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 1
       # Regression for the first release run: on Windows the version must reach the release
       # script exactly as in release.yml (step output -> env -> bash "$VERSION" -> node).
-      - name: Release version for the release scripts
-        id: version
-        shell: bash
-        run: echo "version=$(node scripts/check-version.mjs)" >> "$GITHUB_OUTPUT"
       - name: Release scripts get the version on Windows (guard and draft against a fake GitHub)
         shell: bash
         env:
@@ -75,9 +99,8 @@ jobs:
           [ -n "$VERSION" ] || { echo "::error::empty version"; exit 1; }
           dir="$RUNNER_TEMP/release-dry-run"
           mkdir -p "$dir"
-          cp "src-tauri/target/release/bundle/nsis/Local AI_${VERSION}_x64-setup.exe" "$dir/Local.AI_${VERSION}_x64-setup.exe"
+          cp "$RUNNER_TEMP/out/Local.AI_${VERSION}_x64-setup.exe" "$RUNNER_TEMP/out/notes.md" "$dir/"
           echo "c3RhbmQtaW4=" > "$dir/Local.AI_${VERSION}_x64-setup.exe.sig"
-          echo "- dry run" > "$dir/notes.md"
           node scripts/release/dry-run.mjs "$dir" "$VERSION" "$GITHUB_SHA"
           tag=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tag_name)' "$dir/release.json")
           [ "$tag" = "v$VERSION" ] || { echo "::error::draft tag $tag, expected v$VERSION"; exit 1; }
@@ -276,3 +299,66 @@ jobs:
           if (-not (Test-Path "$legacy\local-ai.sqlite3")) { throw 'old data deleted automatically' }
           subst Z: /D
           Write-Output 'upgrade checks passed'
+
+  # The sign, verify, draft and check-draft jobs of release.yml on the installer just
+  # built, with the same commands: a throwaway key instead of the signing secrets and a
+  # loopback fake GitHub instead of the real one. Nothing is published, no secrets.
+  release-rehearsal:
+    name: Release rehearsal (throwaway key, fake GitHub)
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+      EXPECTED: ${{ needs.windows.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # sign
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit signatures
+      - run: bash scripts/release/check-cli-provenance.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: out
+      - name: Installer is the one built in this run
+        run: echo "$EXPECTED  out/Local.AI_${VERSION}_x64-setup.exe" | sha256sum -c -
+      - name: Throwaway key in place of the signing secrets
+        run: |
+          mkdir -p "$RUNNER_TEMP/key"
+          node_modules/.bin/tauri signer generate --ci -p "" -w "$RUNNER_TEMP/key/throwaway.key" >/dev/null
+          node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey: fs.readFileSync(process.argv[1], "utf8").trim() } } }))' \
+            "$RUNNER_TEMP/key/throwaway.key.pub" "$RUNNER_TEMP/conf.json"
+      - name: Sign
+        run: |
+          # Assigned before export: `export X="$(...)"` would hide a failed read.
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/key/throwaway.key")
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          node_modules/.bin/tauri signer sign --app-version "$VERSION" "out/Local.AI_${VERSION}_x64-setup.exe"
+          rm -rf "$RUNNER_TEMP/key"
+      # verify
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - working-directory: tools/verify-update
+        run: cargo build --locked --release
+      - name: Signature with the signed version; the production key refuses it
+        run: |
+          refuse() { if "$@"; then echo "::error::accepted: $*"; exit 1; fi; }
+          tool=tools/verify-update/target/release/verify-update
+          exe="out/Local.AI_${VERSION}_x64-setup.exe"
+          echo "$EXPECTED  $exe" | sha256sum -c -
+          "$tool" "$RUNNER_TEMP/conf.json" "$exe" "$exe.sig" "$VERSION"
+          refuse "$tool" src-tauri/tauri.conf.json "$exe" "$exe.sig" "$VERSION"
+      # draft and check-draft
+      - name: Draft against a fake GitHub, then the app's release parser
+        run: |
+          node scripts/release/dry-run.mjs out "$VERSION" "$GITHUB_SHA"
+          tools/verify-update/target/release/verify-update check-release "$RUNNER_TEMP/conf.json" out "$VERSION" "$(cat out/api-base)"
+          grep -q "$EXPECTED" out/release.json
+          echo "release rehearsal passed for v$VERSION ($EXPECTED)"
