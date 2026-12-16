@@ -12,8 +12,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-# Settings hold Cyrillic paths; the runner console defaults to cp1252.
-$env:PYTHONUTF8 = '1'
+# Settings hold Cyrillic paths and the runner console defaults to cp1252: Python runs with
+# -X utf8 (PYTHONUTF8 would be ignored under -I, which keeps the working folder off sys.path).
 
 $legacy = Join-Path $env:APPDATA 'com.jmetruffle.localai'
 $defaultDir = Join-Path $env:LOCALAPPDATA 'Local AI'
@@ -45,10 +45,10 @@ function Snapshot($dir) {
   Get-ChildItem $dir -Recurse -File | ForEach-Object { "$($_.FullName.Substring($dir.Length))|$((Get-FileHash $_.FullName).Hash)" } | Sort-Object
 }
 function Setting($db, $key) {
-  python -I -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('select value from settings where key=?',(sys.argv[2],)).fetchone(); print(r[0] if r else '')" $db $key
+  python -X utf8 -I -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('select value from settings where key=?',(sys.argv[2],)).fetchone(); print(r[0] if r else '')" $db $key
 }
 function SetSettings($db, [string[]]$pairs) {
-  python -I -c "import sqlite3,sys; a=sys.argv[2:]; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)', zip(a[::2], a[1::2])); c.commit()" $db @pairs
+  python -X utf8 -I -c "import sqlite3,sys; a=sys.argv[2:]; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)', zip(a[::2], a[1::2])); c.commit()" $db @pairs
   if ($LASTEXITCODE -ne 0) { throw 'settings not written' }
 }
 
@@ -56,7 +56,7 @@ New-Item -ItemType Directory -Force $zRoot, $externalLogs | Out-Null
 subst Z: $zRoot
 try {
   # 1. What v0.2.0 left in %APPDATA%: its database (settings still in the WAL) and a server log.
-  python -I scripts/ci/v020-appdata.py $legacy $bonsai $externalLogs
+  python -X utf8 -I scripts/ci/v020-appdata.py $legacy $bonsai $externalLogs
   if ($LASTEXITCODE -ne 0) { throw 'v0.2.0 data not created' }
   New-Item -ItemType Directory -Force "$legacy\logs" | Out-Null
   Set-Content "$legacy\logs\llama-server.log" 'old server log'

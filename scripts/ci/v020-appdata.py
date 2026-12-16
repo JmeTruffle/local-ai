@@ -1,6 +1,6 @@
 """Writes the database v0.2.0 left in %APPDATA% (Windows build, upgrade checks).
 
-    python -I scripts/ci/v020-appdata.py <data dir> <bonsai dir> <logs dir>
+    python -X utf8 -I scripts/ci/v020-appdata.py <data dir> <bonsai dir> <logs dir>
 
 v0.2.0 (ccd8bc1) kept its data in %APPDATA%\\com.jmetruffle.localai. Instead of
 building that release again in every run, this script makes the same database:
