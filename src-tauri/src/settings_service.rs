@@ -23,8 +23,19 @@ pub fn get(state: &AppState) -> Result<Settings, IpcError> {
     storage.with_conn(settings::load).map_err(storage_error)
 }
 
-/// Validates and persists the theme. Returns the theme actually stored.
-pub fn set_theme(state: &AppState, raw: &str) -> Result<Theme, IpcError> {
+/// Persists the sidebar choice and returns the settings as stored.
+pub fn set_sidebar_collapsed(state: &AppState, collapsed: bool) -> Result<Settings, IpcError> {
+    let storage = state.storage().ok_or_else(unavailable)?;
+    storage
+        .with_conn(|conn| {
+            settings::save_sidebar_collapsed(conn, collapsed)?;
+            settings::load(conn)
+        })
+        .map_err(storage_error)
+}
+
+/// Validates and persists the theme. Returns the settings as stored.
+pub fn set_theme(state: &AppState, raw: &str) -> Result<Settings, IpcError> {
     let theme = Theme::parse(raw).ok_or_else(|| {
         // Echo at most a short prefix: the value comes from the untrusted WebView.
         let shown: String = raw.chars().take(32).collect();
@@ -35,9 +46,11 @@ pub fn set_theme(state: &AppState, raw: &str) -> Result<Theme, IpcError> {
     })?;
     let storage = state.storage().ok_or_else(unavailable)?;
     storage
-        .with_conn(|conn| settings::save_theme(conn, theme))
-        .map_err(storage_error)?;
-    Ok(theme)
+        .with_conn(|conn| {
+            settings::save_theme(conn, theme)?;
+            settings::load(conn)
+        })
+        .map_err(storage_error)
 }
 
 #[cfg(test)]
@@ -69,13 +82,26 @@ mod tests {
     fn set_theme_persists_across_reopen() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(
-            set_theme(&ready_state(dir.path()), "light").expect("set"),
+            set_theme(&ready_state(dir.path()), "light")
+                .expect("set")
+                .theme,
             Theme::Light
         );
         assert_eq!(
             get(&ready_state(dir.path())).expect("get").theme,
             Theme::Light
         );
+    }
+
+    #[test]
+    fn sidebar_choice_persists_across_reopen_and_keeps_the_theme() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        set_theme(&ready_state(dir.path()), "dark").expect("theme");
+        let stored = set_sidebar_collapsed(&ready_state(dir.path()), true).expect("set");
+        assert!(stored.sidebar_collapsed);
+        let reopened = get(&ready_state(dir.path())).expect("get");
+        assert!(reopened.sidebar_collapsed);
+        assert_eq!(reopened.theme, Theme::Dark);
     }
 
     #[test]
@@ -93,6 +119,10 @@ mod tests {
         );
         assert_eq!(
             set_theme(&state, "dark").expect_err("set").code,
+            ErrorCode::StorageUnavailable
+        );
+        assert_eq!(
+            set_sidebar_collapsed(&state, true).expect_err("set").code,
             ErrorCode::StorageUnavailable
         );
     }

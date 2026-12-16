@@ -120,8 +120,32 @@ mod contract_tests {
     }
 
     #[test]
+    fn storage_usage_matches_contract() {
+        let usage = crate::storage::usage::StorageUsage {
+            data_dir: r"Z:\LocalAI\App\Local AI\data".into(),
+            bytes: 52_428_800,
+            files: 120,
+            incomplete: false,
+            computed_at_ms: 1_797_415_200_000,
+            migrated_from: Some(r"C:\Users\Владелец\AppData\Roaming\com.jmetruffle.localai".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(usage).expect("usage"),
+            fixture("storageUsage")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::FolderUnavailable).expect("code"),
+            json!("FOLDER_UNAVAILABLE")
+        );
+    }
+
+    #[test]
     fn settings_and_error_match_contract() {
-        let settings = serde_json::to_value(Settings { theme: Theme::Dark }).expect("settings");
+        let settings = serde_json::to_value(Settings {
+            theme: Theme::Dark,
+            sidebar_collapsed: true,
+        })
+        .expect("settings");
         assert_eq!(settings, fixture("settings"));
         let error = serde_json::to_value(IpcError::new(
             ErrorCode::InvalidArgument,

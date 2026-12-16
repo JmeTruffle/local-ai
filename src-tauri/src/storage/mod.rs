@@ -5,6 +5,7 @@ pub mod migrations;
 pub mod paths;
 pub mod profiles;
 pub mod settings;
+pub mod usage;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

@@ -1,6 +1,7 @@
 mod app_info;
 mod commands;
 mod error;
+mod folders;
 pub mod runtime;
 mod runtime_service;
 mod settings_service;
@@ -182,6 +183,9 @@ pub fn run() {
             commands::get_app_info,
             commands::get_settings,
             commands::set_theme,
+            commands::set_sidebar_collapsed,
+            commands::storage_usage,
+            commands::open_folder,
             commands::runtime_overview,
             commands::runtime_select_install,
             commands::runtime_set_profile,

@@ -24,7 +24,8 @@
     }
   },
   "settings": {
-    "theme": "dark"
+    "theme": "dark",
+    "sidebarCollapsed": true
   },
   "error": {
     "code": "INVALID_ARGUMENT",
@@ -139,5 +140,13 @@
     "state": "failed",
     "code": "TOKEN_MISSING",
     "message": "m"
+  },
+  "storageUsage": {
+    "dataDir": "Z:\\LocalAI\\App\\Local AI\\data",
+    "bytes": 52428800,
+    "files": 120,
+    "incomplete": false,
+    "computedAtMs": 1797415200000,
+    "migratedFrom": "C:\\Users\\Владелец\\AppData\\Roaming\\com.jmetruffle.localai"
   }
 }

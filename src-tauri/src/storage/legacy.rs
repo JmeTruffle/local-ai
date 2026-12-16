@@ -26,6 +26,9 @@ use super::paths::StoragePaths;
 /// Written to the new data folder after a successful migration; records
 /// where the old copy is so the user can delete it after checking.
 pub const MIGRATION_RECORD: &str = "migrated-from-appdata.txt";
+/// First line of the migration record, followed by the source folder
+/// (read back by `usage` for the settings page).
+pub const MIGRATED_FROM_PREFIX: &str = "Данные перенесены из ";
 /// Written to the old folder after a successful migration.
 pub const MOVED_MARKER: &str = "local-ai-data-moved.txt";
 const IN_PROGRESS: &str = "local-ai.sqlite3.migrating";
@@ -104,7 +107,7 @@ pub fn migrate(legacy_dir: &Path, paths: &StoragePaths) -> Result<Outcome, Migra
         tracing::warn!(%error, "cannot mark the old data folder as moved");
     }
     let record = format!(
-        "Данные перенесены из {}\nИсходная папка не изменена (добавлен только файл {MOVED_MARKER}); её можно удалить после проверки.\n{logs_note}",
+        "{MIGRATED_FROM_PREFIX}{}\nИсходная папка не изменена (добавлен только файл {MOVED_MARKER}); её можно удалить после проверки.\n{logs_note}",
         legacy_dir.display()
     );
     if let Err(error) = fs::write(paths.root().join(MIGRATION_RECORD), record) {

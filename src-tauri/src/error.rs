@@ -17,6 +17,7 @@ pub enum ErrorCode {
     ShuttingDown,
     SupervisorUnavailable,
     DialogFailed,
+    FolderUnavailable,
     UpdateInProgress,
     UpdaterUnavailable,
     Internal,

@@ -37,6 +37,8 @@ impl Theme {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    /// Sidebar collapsed by the user (button or Ctrl+B); restored on start.
+    pub sidebar_collapsed: bool,
 }
 
 pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
@@ -54,11 +56,23 @@ pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
             value,
         })?,
     };
-    Ok(Settings { theme })
+    let sidebar_collapsed = get_flag(conn, SIDEBAR_COLLAPSED_KEY, false)?;
+    Ok(Settings {
+        theme,
+        sidebar_collapsed,
+    })
 }
 
 pub fn save_theme(conn: &Connection, theme: Theme) -> Result<(), StorageError> {
     set_value(conn, THEME_KEY, theme.as_str())
+}
+
+pub fn save_sidebar_collapsed(conn: &Connection, collapsed: bool) -> Result<(), StorageError> {
+    set_value(
+        conn,
+        SIDEBAR_COLLAPSED_KEY,
+        if collapsed { "true" } else { "false" },
+    )
 }
 
 pub const INSTALL_DIR_KEY: &str = "runtime.install_dir";
@@ -67,6 +81,7 @@ pub const AUTOSTART_KEY: &str = "runtime.autostart";
 pub const LOGS_DIR_KEY: &str = "storage.logs_dir";
 pub const UPDATER_AUTO_CHECK_KEY: &str = "updater.auto_check";
 pub const UPDATER_AUTO_INSTALL_KEY: &str = "updater.auto_install";
+pub const SIDEBAR_COLLAPSED_KEY: &str = "ui.sidebar_collapsed";
 pub const UPDATER_LAST_CHECK_KEY: &str = "updater.last_check_at";
 
 pub fn get_value(conn: &Connection, key: &str) -> Result<Option<String>, StorageError> {
@@ -178,6 +193,18 @@ mod tests {
             matches!(error, StorageError::InvalidStoredValue { key: "theme", ref value } if value == "purple"),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn sidebar_starts_expanded_and_keeps_the_choice() {
+        let conn = memory_db();
+        assert!(!load(&conn).expect("default").sidebar_collapsed);
+        save_sidebar_collapsed(&conn, true).expect("save");
+        assert!(load(&conn).expect("load").sidebar_collapsed);
+        save_sidebar_collapsed(&conn, false).expect("save");
+        assert!(!load(&conn).expect("load").sidebar_collapsed);
+        set_value(&conn, SIDEBAR_COLLAPSED_KEY, "1").expect("set");
+        assert!(load(&conn).is_err(), "garbage is reported, not ignored");
     }
 
     #[test]
