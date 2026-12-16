@@ -109,10 +109,12 @@ try {
   if ((Setting "$newDir\data\local-ai.sqlite3" 'theme') -eq 'dark') { throw 'stale AppData copy restored' }
   if (-not (Test-Path "$legacy\local-ai.sqlite3")) { throw 'old data deleted automatically' }
 
-  # Back to a clean runner for the next scenario.
+  # 7. Uninstall with "delete app data" removes the new data and, as the Tauri NSIS
+  #    template does (ADR 0002, section 6, item 5), the old v0.2.0 folder too.
+  #    This also leaves a clean runner for the next scenario.
   Run "$newDir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$newDir")
   if (Test-Path "$newDir\data") { throw 'data kept although deletion was requested' }
-  Remove-Item -Recurse -Force $legacy
+  if (Test-Path $legacy) { throw 'old AppData folder kept although deletion was requested' }
   Write-Output "upgrade checks passed: $(Split-Path -Leaf $First) -> $(Split-Path -Leaf $Update)"
 } finally {
   subst Z: /D
