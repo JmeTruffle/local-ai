@@ -85,6 +85,16 @@ describe("Windows CI runs what the release runs", () => {
   });
 });
 
+describe("ci.yml and the release guard", () => {
+  // release.yml signs only a commit whose CI push run succeeded, so every commit on
+  // main, documentation-only ones included, must get a complete run.
+  it("runs on every push to main, uncancelled and unfiltered", () => {
+    expect(release).toContain("actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success");
+    expect(ci).toMatch(/\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n/);
+    expect(ci).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  });
+});
+
 describe("caches", () => {
   const cacheKey = (workflow) => /key: (cargo-windows-[^\n]+)/.exec(workflow)?.[1];
 

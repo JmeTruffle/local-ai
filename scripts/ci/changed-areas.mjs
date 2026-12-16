@@ -12,21 +12,33 @@ import { pathToFileURL } from "node:url";
 
 const ALL = { frontend: true, rust: true, release: true };
 
-// Files no frontend check reads: Prettier ignores *.md, the rest is Rust,
-// Cargo, SQL, NSIS, PowerShell or images.
-const NOT_FRONTEND = [
-  /\.md$/,
-  /\.rs$/,
-  /\.toml$/,
-  /(^|\/)Cargo\.lock$/,
-  /\.sql$/,
-  /\.nsh$/,
-  /\.ps1$/,
-  /^src-tauri\/icons\//,
-  /^src-tauri\/tests\/fixtures\//,
+// Each changed file must be known to some area; a file no rule knows (a new
+// top-level folder, .gitignore, a new kind of script) runs every job, so a new
+// module cannot drop out of CI unnoticed.
+
+// Documentation: no check reads it. CHANGELOG.md carries the version (below).
+const DOCS = [/^\.claude\//, /(?<!^CHANGELOG)\.md$/];
+
+// What TypeScript, ESLint, Prettier, Vitest and check-version read.
+const FRONTEND = [
+  /^src\//,
+  /^index\.html$/,
+  /^package(-lock)?\.json$/,
+  /^vite\.config\.ts$/,
+  /^tsconfig[^/]*\.json$/,
+  /^eslint\.config\.js$/,
+  /^\.prettier(rc\.json|ignore)$/,
+  /^components\.json$/,
+  /^public\//,
+  /^scripts\/.*\.(mjs|js|ts)$/,
+  // Prettier formats these wherever they are; the workflow tests read workflows.
+  /\.(json|ya?ml|css|html)$/,
+  // Files carrying the app version (scripts/check-version.mjs).
+  /^CHANGELOG\.md$/,
+  /^src-tauri\/Cargo\.(toml|lock)$/,
 ];
 
-// Rust also compiles these files in (include_str!) or depends on them.
+// Rust, including frontend files the Rust tests compile in (include_str!).
 const RUST = [
   /^src-tauri\//,
   /^tools\//,
@@ -48,20 +60,19 @@ const RELEASE = [
   /^\.github\/workflows\/(ci|release)\.yml$/,
 ];
 
-// Files carrying the app version: scripts/check-version.mjs runs in the frontend job.
-const VERSION = [/^CHANGELOG\.md$/, /^src-tauri\/Cargo\.(toml|lock)$/];
-
-const DOCS = /\.md$/;
 const any = (patterns, file) => patterns.some((p) => p.test(file));
 
-/** Areas a list of changed paths needs; an empty or unusable list needs everything. */
+/** Areas a list of changed paths needs; an empty or unusable list, or an unknown file, needs everything. */
 export function areas(files) {
   if (!Array.isArray(files) || files.length === 0) return { ...ALL };
-  return {
-    frontend: files.some((f) => any(VERSION, f) || !any(NOT_FRONTEND, f)),
-    rust: files.some((f) => any(RUST, f) && !DOCS.test(f)),
-    release: files.some((f) => any(RELEASE, f) && !DOCS.test(f)),
-  };
+  const result = { frontend: false, rust: false, release: false };
+  for (const file of files) {
+    if (any(DOCS, file)) continue;
+    const hits = { frontend: any(FRONTEND, file), rust: any(RUST, file), release: any(RELEASE, file) };
+    if (!hits.frontend && !hits.rust && !hits.release) return { ...ALL };
+    for (const key of Object.keys(result)) result[key] ||= hits[key];
+  }
+  return result;
 }
 
 async function pullRequestFiles({ repo, number, token, fetch = globalThis.fetch }) {

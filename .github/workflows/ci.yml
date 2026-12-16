@@ -1,18 +1,15 @@
 # Fast CI: Linux quality gates on every push to main and every PR.
-# A PR runs only the jobs its changed files need (scripts/ci/changed-areas.mjs);
-# a push to main runs all of them and refreshes the Rust cache.
+# A PR runs only the jobs its changed files need (scripts/ci/changed-areas.mjs;
+# an unknown file runs all) and none for documentation alone; a push to main runs
+# all of them and refreshes the Rust cache.
 # Windows: windows-check.yml (Rust on Windows) and windows-build.yml (installer, on demand).
 name: CI
 
 on:
+  # Every push to main runs every job, documentation included: release.yml signs
+  # only a commit with a successful CI push run for its exact SHA.
   push:
     branches: [main]
-    paths:
-      - "**"
-      # Documentation needs no check; CHANGELOG.md carries the version.
-      - "!**.md"
-      - "!.claude/**"
-      - "CHANGELOG.md"
   pull_request:
     paths:
       - "**"
@@ -26,7 +23,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A run on main is never cancelled: each commit there needs its own successful run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

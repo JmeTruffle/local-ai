@@ -34,6 +34,17 @@ describe("changed areas", () => {
     });
   });
 
+  it("a file no rule knows runs everything", () => {
+    for (const file of [
+      ".gitignore",
+      "scripts/ci/windows-upgrade.ps1",
+      "newmodule/main.go",
+      "docs/diagram.svg",
+    ]) {
+      expect(areas(["src/App.tsx", file]), file).toEqual({ frontend: true, rust: true, release: true });
+    }
+  });
+
   it("version files run the version check of the frontend job", () => {
     for (const file of ["CHANGELOG.md", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]) {
       expect(areas([file]).frontend, file).toBe(true);

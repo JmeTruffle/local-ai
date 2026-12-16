@@ -4,7 +4,7 @@
 
 | Уровень | Workflow | Когда | Что |
 | --- | --- | --- | --- |
-| Fast CI | `ci.yml` | push в `main`, каждый PR (кроме только документации) | Linux: typecheck, ESLint, Prettier, Vitest, Vite build; Rust fmt, clippy, тесты; `verify-update`; dry run релизного конвейера |
+| Fast CI | `ci.yml` | каждый push в `main`; PR, кроме только документации | Linux: typecheck, ESLint, Prettier, Vitest, Vite build; Rust fmt, clippy, тесты; `verify-update`; dry run релизного конвейера |
 | Windows Check | `windows-check.yml` | PR и push в `main` с изменениями `src-tauri/` (кроме `*.md`), `rust-toolchain.toml`; вручную | Windows: clippy и тесты Rust (`--features fake-server`) |
 | Full Windows Build | `windows-build.yml` | метка `windows-build` на PR, вручную; перед релизом | build-job `release.yml` теми же скриптами, NSIS, сценарии установки/обновления/удаления, rehearsal цепочки релиза |
 | Release | `release.yml` | только вручную владельцем | без изменений: build → sign → verify → draft → check-draft, без кешей |
@@ -14,8 +14,9 @@
   - `frontend` — всё, что проверяют TypeScript, ESLint, Prettier и Vitest (в том числе workflows и скрипты), плюс файлы с версией (`CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`) для `check-version`;
   - `rust` — `src-tauri/`, `tools/`, toolchain, а также `contract.fixture.json` и `styles.css`, которые Rust-тесты включают через `include_str!`;
   - `release` — релизные скрипты, `verify-update`, код updater, `tauri.conf.json`, lockfile npm (CLI подписи), `ci.yml`/`release.yml`.
+- Файл, который не знает ни одно правило (новая папка верхнего уровня, `.gitignore`, новый вид скрипта), включает все jobs: новые модули не выпадают из CI.
 - Push в `main`, ручной запуск и любая ошибка определения (API, лимит 3000 файлов) — запускаются все jobs. Пропуск проверки никогда не следствие сбоя.
-- Документация (`*.md` кроме `CHANGELOG.md`, `.claude/`) workflow не запускает.
+- PR только с документацией (`*.md` кроме `CHANGELOG.md`, `.claude/`) workflow не запускает. **Push в `main` запускает CI всегда, в том числе для документации, и прогон на `main` не отменяется**: `release.yml` подписывает только коммит с успешным push-прогоном CI для точного SHA (guard не ослаблен).
 - Кеш Rust (Linux): восстанавливается везде, сохраняется только с `main`, только зависимости.
 
 ## Windows Check
