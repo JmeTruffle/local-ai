@@ -78,6 +78,9 @@
 - **без `actions/cache`**, без кешей setup-node и cargo, без артефактов других запусков и PR;
 - на `pull_request` не запускается.
 - все шаги выполняются в bash (`defaults.run.shell: bash`), в том числе в Windows-job `build`: в PowerShell `"$VERSION"` — пустая переменная PowerShell, а не переменная окружения (первый запуск 2026-12-16 упал на этом в guard). Проверяется тестом `scripts/release/workflow.test.mjs` и шагом Windows CI, который передаёт версию в релизные скрипты так же, как `release.yml`.
+- окончания строк — LF в репозитории и в любом checkout (`.gitattributes`: `* text=auto eol=lf`; иконки — `binary`, подписанные фикстуры — `-text`, байты не меняются); Prettier — `endOfLine: lf`. Второй запуск 2026-12-16 упал на `format:check`: на Windows checkout с CRLF. `quality-gates.sh` отказывает, если в рабочей копии есть CRLF;
+- кеш не используется нигде: у каждого `setup-node` явно `package-manager-cache: false` (с v5 setup-node кеширует npm автоматически, если в `package.json` есть поле `packageManager`);
+- шаги `build` вынесены в общие скрипты `scripts/release/{version,quality-gates,package}.sh`. Их же выполняет `windows-build.yml`, поэтому Windows CI проходит ровно те проверки, что и релиз. Там же job `release-rehearsal` прогоняет `sign`, `verify`, `draft` и `check-draft` на только что собранном установщике: теми же командами, с одноразовым ключом вместо секретов и с fake GitHub вместо настоящего. Совпадение команд проверяет `scripts/release/workflow.test.mjs`.
 
 | Job | Права | Секреты | Код репозитория | Что делает |
 | --- | --- | --- | --- | --- |
