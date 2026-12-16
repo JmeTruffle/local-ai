@@ -35,8 +35,14 @@ pub struct Maintenance {
     gate: Arc<MaintenanceGate>,
 }
 
+/// Why maintenance mode was not entered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ActiveTasks(pub usize);
+pub enum Refusal {
+    /// Tasks hold passes; their number.
+    ActiveTasks(usize),
+    /// Another installation already holds maintenance mode.
+    AlreadyInMaintenance,
+}
 
 impl MaintenanceGate {
     pub fn new() -> Arc<Self> {
@@ -64,12 +70,15 @@ impl MaintenanceGate {
         })
     }
 
-    /// Atomically forbids new passes. With tasks still running the mode is
-    /// not entered at all.
-    pub fn enter_maintenance(self: &Arc<Self>) -> Result<Maintenance, ActiveTasks> {
+    /// Atomically forbids new passes. With tasks still running, or with
+    /// maintenance already held by someone else, the mode is not entered.
+    pub fn enter_maintenance(self: &Arc<Self>) -> Result<Maintenance, Refusal> {
         let mut inner = self.lock();
+        if inner.maintenance {
+            return Err(Refusal::AlreadyInMaintenance);
+        }
         if inner.active > 0 {
-            return Err(ActiveTasks(inner.active));
+            return Err(Refusal::ActiveTasks(inner.active));
         }
         inner.maintenance = true;
         Ok(Maintenance {
@@ -113,7 +122,10 @@ mod tests {
     fn tasks_block_maintenance_and_maintenance_blocks_tasks() {
         let gate = MaintenanceGate::new();
         let pass = gate.begin_task().expect("pass");
-        assert_eq!(gate.enter_maintenance().expect_err("busy"), ActiveTasks(1));
+        assert_eq!(
+            gate.enter_maintenance().expect_err("busy"),
+            Refusal::ActiveTasks(1)
+        );
         drop(pass);
         let maintenance = gate.enter_maintenance().expect("maintenance");
         let error = gate.begin_task().expect_err("blocked");
@@ -129,6 +141,43 @@ mod tests {
             .expect("maintenance")
             .keep_until_exit();
         assert!(gate.begin_task().is_err());
+    }
+
+    #[test]
+    fn maintenance_cannot_be_entered_twice() {
+        let gate = MaintenanceGate::new();
+        let first = gate.enter_maintenance().expect("first");
+        assert_eq!(
+            gate.enter_maintenance().expect_err("second"),
+            Refusal::AlreadyInMaintenance
+        );
+        // The second refusal must not end the first holder's mode.
+        assert!(gate.begin_task().is_err());
+        drop(first);
+        let _again = gate.enter_maintenance().expect("free again");
+    }
+
+    /// Several installations racing: exactly one holds maintenance.
+    #[test]
+    fn concurrent_installations_have_one_winner() {
+        for _ in 0..100 {
+            let gate = MaintenanceGate::new();
+            let barrier = Arc::new(Barrier::new(4));
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let (g, b) = (Arc::clone(&gate), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        b.wait();
+                        g.enter_maintenance().ok()
+                    })
+                })
+                .collect();
+            let winners: Vec<_> = handles
+                .into_iter()
+                .filter_map(|h| h.join().expect("join"))
+                .collect();
+            assert_eq!(winners.len(), 1);
+        }
     }
 
     /// A start and an installation racing: exactly one side wins each round,

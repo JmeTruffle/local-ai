@@ -12,7 +12,7 @@ use semver::Version;
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::gate::{ActiveTasks, MaintenanceGate};
+use super::gate::{MaintenanceGate, Refusal};
 use super::github::{self, Asset, TARGET};
 use super::http::{Policy, UpdateHttp};
 use super::token::{Token, TokenStore};
@@ -151,6 +151,13 @@ pub struct ServiceConfig {
 }
 
 pub type EmitFn = Arc<dyn Fn(UpdateStatus) + Send + Sync>;
+
+/// Who started an installation; an automatic one never stops a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    User,
+    Auto,
+}
 
 #[derive(Debug, Clone)]
 struct Offer {
@@ -590,10 +597,21 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
         self.status_of(&inner)
     }
 
+    /// Installation the user asked for: may stop the owned model.
+    pub async fn install(&self) -> UpdateStatus {
+        self.run_install(Trigger::User).await
+    }
+
+    /// Back to `Ready` without a visible failure: an automatic attempt found
+    /// the app not idle, or another installation holds maintenance.
+    fn back_to_ready(&self) -> UpdateStatus {
+        self.set_state(UpdateState::Ready)
+    }
+
     /// Installation order of ADR 0002, section 5: checks and reversible
     /// steps first, the runtime shutdown and database close only after all of
     /// them succeeded.
-    pub async fn install(&self) -> UpdateStatus {
+    async fn run_install(&self, trigger: Trigger) -> UpdateStatus {
         let (offer, bytes) = {
             let mut inner = self.lock();
             let (Some(offer), Some(bytes)) = (inner.offer.clone(), inner.bytes.clone()) else {
@@ -620,15 +638,25 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
         // 2. No new tasks from here on.
         let maintenance = match self.gate.enter_maintenance() {
             Ok(maintenance) => maintenance,
-            Err(ActiveTasks(_)) => {
+            Err(Refusal::AlreadyInMaintenance) => return self.back_to_ready(),
+            Err(Refusal::ActiveTasks(_)) if trigger == Trigger::Auto => {
+                return self.back_to_ready();
+            }
+            Err(Refusal::ActiveTasks(_)) => {
                 return self.set_state(UpdateState::Postponed {
                     reason: PostponeReason::ActiveTasks,
                 });
             }
         };
         // 3. Reversible: stop the owned model, forget an external server.
-        if !self.stop_runtime().await {
+        // The runtime is read again only now, under maintenance: nothing can
+        // start any more, so an automatic installation that sees an owned
+        // model in any state gives up instead of stopping it.
+        if !self.stop_runtime(trigger).await {
             drop(maintenance);
+            if trigger == Trigger::Auto {
+                return self.back_to_ready();
+            }
             return self.set_state(UpdateState::Postponed {
                 reason: PostponeReason::RuntimeStopUnconfirmed,
             });
@@ -675,7 +703,9 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
     }
 
     /// Requires a confirmed `Stopped`; `Failed` is stopped explicitly too.
-    async fn stop_runtime(&self) -> bool {
+    /// An automatic installation accepts only `Stopped` or an external
+    /// server and never asks the owned runtime to stop.
+    async fn stop_runtime(&self, trigger: Trigger) -> bool {
         let Some(runtime) = &self.runtime else {
             return true;
         };
@@ -685,6 +715,7 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
                 None => return false,
                 Some(RuntimeState::Stopped) => return true,
                 Some(RuntimeState::External { .. }) => runtime.disconnect().await,
+                Some(_) if trigger == Trigger::Auto => return false,
                 Some(RuntimeState::Stopping { .. }) => {}
                 Some(_) => runtime.stop().await,
             }
@@ -713,7 +744,7 @@ impl<R: RuntimeControl, I: Installer> UpdateService<R, I> {
             ),
         };
         if idle {
-            self.install().await;
+            self.run_install(Trigger::Auto).await;
         }
     }
 
@@ -777,9 +808,11 @@ mod tests {
     use crate::updater::signature::tests::{PAYLOAD, SIGNATURE, TEST_PUBKEY};
     use crate::updater::token::tests::{MemoryStore, test_token};
 
-    /// Runtime whose `stop` either works or is ignored (a server that never confirms).
+    /// Runtime whose `stop` either works or is ignored (a server that never
+    /// confirms). `state` is a script: each read takes the first entry until
+    /// one is left, to play a model starting between two reads.
     struct FakeRuntime {
-        state: Mutex<RuntimeState>,
+        state: Mutex<Vec<RuntimeState>>,
         stop_works: bool,
         stops: AtomicUsize,
         shutdowns: AtomicUsize,
@@ -788,20 +821,28 @@ mod tests {
     impl FakeRuntime {
         fn new(state: RuntimeState, stop_works: bool) -> Arc<Self> {
             Arc::new(Self {
-                state: Mutex::new(state),
+                state: Mutex::new(vec![state]),
                 stop_works,
                 stops: AtomicUsize::new(0),
                 shutdowns: AtomicUsize::new(0),
             })
         }
         fn set(&self, state: RuntimeState) {
-            *self.state.lock().expect("state") = state;
+            *self.state.lock().expect("state") = vec![state];
+        }
+        fn script(&self, states: Vec<RuntimeState>) {
+            *self.state.lock().expect("state") = states;
         }
     }
 
     impl RuntimeControl for Arc<FakeRuntime> {
         async fn state(&self) -> Option<RuntimeState> {
-            Some(self.state.lock().expect("state").clone())
+            let mut script = self.state.lock().expect("state");
+            if script.len() > 1 {
+                Some(script.remove(0))
+            } else {
+                script.first().cloned()
+            }
         }
         async fn stop(&self) {
             self.stops.fetch_add(1, Ordering::SeqCst);
@@ -1176,6 +1217,67 @@ mod tests {
         h.runtime.set(RuntimeState::Stopped);
         h.service.scheduled().await;
         assert_eq!(h.installer.installed.lock().expect("log").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn parallel_installs_run_the_installer_once() {
+        let h = harness(
+            |port| update_flow(port, PAYLOAD),
+            RuntimeState::Stopped,
+            true,
+        );
+        downloaded(&h).await;
+        let (a, b) = tokio::join!(h.service.install(), h.service.install());
+        assert!(a.restart_required || b.restart_required);
+        assert_eq!(h.installer.installed.lock().expect("log").len(), 1);
+        assert_eq!(h.runtime.shutdowns.load(Ordering::SeqCst), 1);
+    }
+
+    /// Regression: the model starts after the idle check but before
+    /// maintenance. The automatic installation must leave it running.
+    #[tokio::test]
+    async fn auto_install_never_stops_a_model_that_started_meanwhile() {
+        let h = harness(
+            |port| update_flow(port, PAYLOAD),
+            RuntimeState::Stopped,
+            true,
+        );
+        h.service.set_auto_install(true).await.expect("auto");
+        h.service.load().await;
+        h.service.check(true).await;
+        // Hold a task during the download so the automatic attempt waits.
+        let pass = h.gate.begin_task().expect("pass");
+        h.service.download();
+        let status = settled(&h.service).await;
+        assert_eq!(status.state, UpdateState::Ready);
+        drop(pass);
+
+        let starting = RuntimeState::Starting {
+            phase: crate::runtime::supervisor::StartPhase::Loading,
+            profile_id: "bonsai-8k".into(),
+            port: 8080,
+            pid: Some(4242),
+        };
+        // First read (idle check): stopped. Every later read: starting.
+        h.runtime.script(vec![RuntimeState::Stopped, starting]);
+        h.service.scheduled().await;
+
+        assert_eq!(
+            h.runtime.stops.load(Ordering::SeqCst),
+            0,
+            "model was asked to stop"
+        );
+        assert_eq!(h.runtime.shutdowns.load(Ordering::SeqCst), 0);
+        assert!(h.installer.installed.lock().expect("log").is_empty());
+        let status = h.service.status();
+        assert_eq!(status.state, UpdateState::Ready);
+        assert!(status.downloaded && !status.restart_required);
+        let _pass = h.gate.begin_task().expect("gate open again");
+        h.app
+            .storage()
+            .expect("storage")
+            .with_conn(|_| Ok(()))
+            .expect("database open");
     }
 
     #[tokio::test]
