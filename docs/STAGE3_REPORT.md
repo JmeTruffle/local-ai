@@ -153,6 +153,14 @@
   - Тест `the_end_of_one_request_never_clears_the_state_of_the_next`: 20 раз новый запрос стартует сразу после завершения предыдущего. Порядок уведомлений всегда «запрос 1, пусто, запрос 2, пусто», слот принадлежит новому запросу.
   - Тест `shutdown_refuses_new_requests_and_cancels_a_starting_one`: запрос, стартующий одновременно с завершением, либо отменяется и сохраняется, либо отклоняется.
 - **Визуальный дизайн, `rehype-highlight` и версия 0.3.0** не менялись.
+- **CI на `ea0f18a`** (последнее изменение кода; после него менялся только этот отчёт):
+  - Fast CI [49874878267](https://github.com/JmeTruffle/local-ai/actions/runs/49874878267), `ubuntu-latest` — success;
+  - Windows Check [49874878426](https://github.com/JmeTruffle/local-ai/actions/runs/49874878426), `windows-latest` — success;
+  - Full Windows Build [49876627022](https://github.com/JmeTruffle/local-ai/actions/runs/49876627022), `windows-latest` — success за 21 мин:
+    - тесты: 178 unit, 16 интеграционных, 9 verify-update;
+    - установщик NSIS;
+    - `upgrade checks passed: 0.2.1 (schema 2) -> 0.3.0` и `0.3.0 (schema 3) -> 0.3.0`;
+    - репетиция релиза.
 
 ## Скриншоты
 Chromium в контейнере, 1280×800 при масштабе 2, IPC подменён фиксированными данными: это не Windows и не реальная модель. Файлы лежат в папке проекта `stage3/screenshots/`:
