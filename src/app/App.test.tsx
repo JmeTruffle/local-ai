@@ -12,7 +12,13 @@ import { installMatchMedia } from "@/test/matchMedia";
 
 import { App } from "./App";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  // Stands in for the per-request event channel: tests call `onmessage`.
+  Channel: class {
+    onmessage: (message: unknown) => void = () => undefined;
+  },
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const invokeMock = vi.mocked(invoke);
 const listenMock = vi.mocked(listen);
@@ -56,15 +62,26 @@ function overview(state: RuntimeSnapshot["state"]) {
 /** Commands the shell calls on start, with a stopped model and no update. */
 function route(overrides: Partial<Record<string, Handler>> = {}) {
   const handlers: Record<string, Handler> = {
-    get_settings: () => Promise.resolve({ sidebarCollapsed: false }),
+    get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: null }),
     runtime_overview: () => Promise.resolve(overview({ state: "stopped" })),
     updater_status: () => Promise.resolve(idleUpdate),
     get_app_info: () => Promise.resolve(contract.appInfoReady),
     storage_usage: () => Promise.resolve(contract.storageUsage),
     set_sidebar_collapsed: (args) =>
-      Promise.resolve({ sidebarCollapsed: (args as { collapsed: boolean }).collapsed }),
+      Promise.resolve({
+        sidebarCollapsed: (args as { collapsed: boolean }).collapsed,
+        lastConversationId: null,
+      }),
     open_folder: () => Promise.resolve(null),
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
+    chat_list: () => Promise.resolve({ items: [], nextCursor: null }),
+    chat_active: () => Promise.resolve(null),
+    chat_context: () => Promise.resolve({ limit: 8192, history: 0, draft: 0 }),
+    set_last_conversation: (args) =>
+      Promise.resolve({
+        sidebarCollapsed: false,
+        lastConversationId: (args as { conversationId: number | null }).conversationId,
+      }),
     ...overrides,
   };
   invokeMock.mockImplementation((command: string, args?: unknown) => {
@@ -96,15 +113,116 @@ describe("App", () => {
     });
   });
 
+  describe("chat", () => {
+    beforeEach(() => {
+      installMatchMedia(false);
+    });
+
+    const ready = { ...contract.runtimeOverview.runtime, seq: 2 };
+    const readyOverview = () =>
+      Promise.resolve({ settings: contract.runtimeOverview.settings, runtime: ready });
+    type ChannelArgs = { onEvent: { onmessage: (message: unknown) => void } };
+
+    it("opens on an empty new chat and asks to start the model first", async () => {
+      route();
+      renderApp();
+      expect(await screen.findByText("Чем могу помочь?")).toBeTruthy();
+      expect(screen.getByText("Модель не запущена. Запустите её на странице «Модели».")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Отправить" })).toHaveProperty("disabled", true);
+    });
+
+    it("streams a reply sent from a new chat and stores it as the open chat", async () => {
+      let channel: ChannelArgs["onEvent"] | null = null;
+      const { type: _started, ...startedResult } = contract.chatStarted;
+      route({
+        runtime_overview: readyOverview,
+        chat_send: (args) => {
+          channel = (args as ChannelArgs).onEvent;
+          // Events may come before the command's own result.
+          channel.onmessage(contract.chatStarted);
+          return Promise.resolve(startedResult);
+        },
+        chat_open: () =>
+          Promise.resolve({
+            ...contract.chatOpened,
+            messages: [contract.chatStarted.userMessage, contract.chatStarted.assistantMessage],
+            focusMessageId: null,
+          }),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      await user.type(await screen.findByRole("textbox", { name: "Сообщение" }), "Как устроен поиск?{Enter}");
+      expect(calls("chat_send")[0]?.[1]).toMatchObject({ conversationId: null, text: "Как устроен поиск?" });
+      expect(await screen.findByRole("button", { name: "Остановить генерацию" })).toBeTruthy();
+      await waitFor(() => {
+        expect(calls("set_last_conversation").at(-1)?.[1]).toEqual({ conversationId: 3 });
+      });
+      act(() => {
+        channel?.onmessage(contract.chatDelta);
+      });
+      expect(await screen.findByText(/Через/)).toBeTruthy();
+      act(() => {
+        channel?.onmessage(contract.chatFinished);
+      });
+      expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
+    });
+
+    it("restores the last open chat with its stored branch after restart", async () => {
+      route({
+        runtime_overview: readyOverview,
+        get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3 }),
+        chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
+        chat_list: () => Promise.resolve(contract.chatConversationPage),
+      });
+      renderApp();
+      expect(await screen.findByRole("heading", { name: "Как устроен поиск" })).toBeTruthy();
+      expect(calls("chat_open")[0]?.[1]).toEqual({ conversationId: 3, focusMessageId: null });
+      expect(screen.getByText("FTS5")).toBeTruthy();
+      expect(screen.getByLabelText("Версия 2 из 2")).toBeTruthy();
+    });
+
+    it("opens a search hit at its message", async () => {
+      route({
+        runtime_overview: readyOverview,
+        chat_list: () => Promise.resolve(contract.chatConversationPage),
+        chat_search: () => Promise.resolve(contract.chatSearchHits.slice(1)),
+        chat_open: (args) =>
+          Promise.resolve({
+            ...contract.chatOpened,
+            focusMessageId: (args as { focusMessageId: number | null }).focusMessageId,
+          }),
+      });
+      const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+      const user = userEvent.setup();
+      renderApp();
+      await user.type(await screen.findByRole("searchbox", { name: "Поиск чатов" }), "FTS5");
+      await user.click(await screen.findByRole("button", { name: /Через \*\*FTS5\*\*/ }));
+      expect(calls("chat_search").at(-1)?.[1]).toEqual({ query: "FTS5" });
+      await waitFor(() => {
+        expect(calls("chat_open").at(-1)?.[1]).toEqual({ conversationId: 3, focusMessageId: 11 });
+      });
+      await waitFor(() => {
+        expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-message-id="11"]'));
+      });
+    });
+  });
+
   describe("models page", () => {
     beforeEach(() => {
       installMatchMedia(false);
     });
 
+    /** Chat is the start page; the models page is one click away. */
+    async function renderModels() {
+      renderApp();
+      const nav = screen.getByRole("navigation", { name: "Разделы" });
+      await userEvent.setup().click(within(nav).getByRole("button", { name: "Модели" }));
+    }
+
     it("shows the installed model as one row with its state and main action", async () => {
       route({ runtime_start: () => Promise.resolve(runtime(STARTING, 2)) });
       const user = userEvent.setup();
-      renderApp();
+      await renderModels();
       const list = await screen.findByRole("list", { name: "Установленные модели" });
       expect(within(list).getByText("Bonsai-27B-PTQ1_0-mtp")).toBeTruthy();
       expect(within(list).getByRole("status").textContent).toBe("Остановлена");
@@ -115,7 +233,7 @@ describe("App", () => {
     it("offers cancel while loading and stop once ready, in the row and the sidebar", async () => {
       route({ runtime_stop: () => Promise.resolve(runtime({ state: "stopping", pid: null }, 20)) });
       const user = userEvent.setup();
-      renderApp();
+      await renderModels();
       const list = await screen.findByRole("list", { name: "Установленные модели" });
       act(() => {
         emit("runtime-state", runtime(STARTING, 5));
@@ -138,7 +256,7 @@ describe("App", () => {
           Promise.resolve({ settings: contract.runtimeOverview.settings, runtime: contract.runtimeFailed }),
       });
       const user = userEvent.setup();
-      renderApp();
+      await renderModels();
       const list = await screen.findByRole("list", { name: "Установленные модели" });
       expect(calls("runtime_log_tail")).toHaveLength(0);
       await user.click(within(list).getByRole("button", { name: "Подробнее" }));
@@ -149,7 +267,7 @@ describe("App", () => {
     it("keeps advanced configuration closed by default", async () => {
       route();
       const user = userEvent.setup();
-      renderApp();
+      await renderModels();
       const toggle = await screen.findByRole("button", { name: /Расширенная конфигурация/ });
       expect(screen.queryByText("Слои на GPU")).toBeNull();
       await user.click(toggle);
@@ -175,7 +293,7 @@ describe("App", () => {
 
     it("restores the stored collapsed state on start", async () => {
       installMatchMedia(false);
-      route({ get_settings: () => Promise.resolve({ sidebarCollapsed: true }) });
+      route({ get_settings: () => Promise.resolve({ sidebarCollapsed: true, lastConversationId: null }) });
       renderApp();
       expect(await screen.findByRole("button", { name: "Развернуть боковую панель (Ctrl+B)" })).toBeTruthy();
     });

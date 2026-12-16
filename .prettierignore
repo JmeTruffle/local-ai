@@ -4,3 +4,4 @@ src-tauri/target
 src-tauri/gen
 package-lock.json
 *.md
+src-tauri/tests/fixtures/llama-chat/

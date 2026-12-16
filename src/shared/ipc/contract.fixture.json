@@ -148,5 +148,230 @@
     "incomplete": false,
     "computedAtMs": 1797415200000,
     "migratedFrom": "C:\\Users\\Владелец\\AppData\\Roaming\\com.jmetruffle.localai"
+  },
+  "chatConversationPage": {
+    "items": [
+      {
+        "id": 3,
+        "title": "Как устроен поиск",
+        "titleIsAuto": true,
+        "createdAt": "2026-12-16T10:00:00.000Z",
+        "updatedAt": "2026-12-16T10:05:00.000Z"
+      }
+    ],
+    "nextCursor": {
+      "updatedAt": "2026-12-16T10:05:00.000Z",
+      "id": 3
+    }
+  },
+  "chatSearchHits": [
+    {
+      "conversationId": 3,
+      "title": "Как устроен поиск",
+      "messageId": null,
+      "snippet": null,
+      "updatedAt": "2026-12-16T10:05:00.000Z"
+    },
+    {
+      "conversationId": 3,
+      "title": "Как устроен поиск",
+      "messageId": 11,
+      "snippet": "Через **FTS5**.",
+      "updatedAt": "2026-12-16T10:05:00.000Z"
+    }
+  ],
+  "chatOpened": {
+    "conversation": {
+      "id": 3,
+      "title": "Как устроен поиск",
+      "titleIsAuto": true,
+      "createdAt": "2026-12-16T10:00:00.000Z",
+      "updatedAt": "2026-12-16T10:05:00.000Z"
+    },
+    "messages": [
+      {
+        "id": 10,
+        "conversationId": 3,
+        "parentId": null,
+        "role": "user",
+        "content": "Как устроен поиск?",
+        "reasoning": null,
+        "status": "complete",
+        "finishReason": null,
+        "errorCode": null,
+        "modelLabel": null,
+        "usage": null,
+        "ctxSize": null,
+        "decodeTps": null,
+        "reasoningMs": null,
+        "createdAt": "2026-12-16T10:00:00.000Z",
+        "version": 2,
+        "versionCount": 2,
+        "prevVersionId": 8,
+        "nextVersionId": null,
+        "inContext": true
+      },
+      {
+        "id": 11,
+        "conversationId": 3,
+        "parentId": 10,
+        "role": "assistant",
+        "content": "Через **FTS5**.",
+        "reasoning": "Пользователь спрашивает о поиске.",
+        "status": "complete",
+        "finishReason": "stop",
+        "errorCode": null,
+        "modelLabel": "Bonsai 8K",
+        "usage": {
+          "promptTokens": 82,
+          "completionTokens": 40,
+          "cachedTokens": 0
+        },
+        "ctxSize": 8192,
+        "decodeTps": 51.5,
+        "reasoningMs": 1200,
+        "createdAt": "2026-12-16T10:00:01.000Z",
+        "version": 1,
+        "versionCount": 1,
+        "prevVersionId": null,
+        "nextVersionId": null,
+        "inContext": true
+      }
+    ],
+    "hasEarlier": false,
+    "focusMessageId": 11
+  },
+  "chatStarted": {
+    "type": "started",
+    "requestId": 4,
+    "conversation": {
+      "id": 3,
+      "title": "Как устроен поиск",
+      "titleIsAuto": true,
+      "createdAt": "2026-12-16T10:00:00.000Z",
+      "updatedAt": "2026-12-16T10:05:00.000Z"
+    },
+    "userMessage": {
+      "id": 10,
+      "conversationId": 3,
+      "parentId": null,
+      "role": "user",
+      "content": "Как устроен поиск?",
+      "reasoning": null,
+      "status": "complete",
+      "finishReason": null,
+      "errorCode": null,
+      "modelLabel": null,
+      "usage": null,
+      "ctxSize": null,
+      "decodeTps": null,
+      "reasoningMs": null,
+      "createdAt": "2026-12-16T10:00:00.000Z",
+      "version": 2,
+      "versionCount": 2,
+      "prevVersionId": 8,
+      "nextVersionId": null,
+      "inContext": true
+    },
+    "assistantMessage": {
+      "id": 11,
+      "conversationId": 3,
+      "parentId": 10,
+      "role": "assistant",
+      "content": "",
+      "reasoning": null,
+      "status": "streaming",
+      "finishReason": null,
+      "errorCode": null,
+      "modelLabel": "Bonsai 8K",
+      "usage": null,
+      "ctxSize": 8192,
+      "decodeTps": null,
+      "reasoningMs": null,
+      "createdAt": "2026-12-16T10:00:01.000Z",
+      "version": 1,
+      "versionCount": 1,
+      "prevVersionId": null,
+      "nextVersionId": null,
+      "inContext": false
+    }
+  },
+  "chatDelta": {
+    "type": "delta",
+    "requestId": 4,
+    "seq": 1,
+    "content": "Через ",
+    "reasoning": null
+  },
+  "chatFinished": {
+    "type": "finished",
+    "requestId": 4,
+    "message": {
+      "id": 11,
+      "conversationId": 3,
+      "parentId": 10,
+      "role": "assistant",
+      "content": "Через **FTS5**.",
+      "reasoning": "Пользователь спрашивает о поиске.",
+      "status": "complete",
+      "finishReason": "stop",
+      "errorCode": null,
+      "modelLabel": "Bonsai 8K",
+      "usage": {
+        "promptTokens": 82,
+        "completionTokens": 40,
+        "cachedTokens": 0
+      },
+      "ctxSize": 8192,
+      "decodeTps": 51.5,
+      "reasoningMs": 1200,
+      "createdAt": "2026-12-16T10:00:01.000Z",
+      "version": 1,
+      "versionCount": 1,
+      "prevVersionId": null,
+      "nextVersionId": null,
+      "inContext": true
+    },
+    "error": null
+  },
+  "chatFinishedError": {
+    "type": "finished",
+    "requestId": 4,
+    "message": {
+      "id": 11,
+      "conversationId": 3,
+      "parentId": 10,
+      "role": "assistant",
+      "content": "Через **FTS5**.",
+      "reasoning": "Пользователь спрашивает о поиске.",
+      "status": "interrupted",
+      "finishReason": null,
+      "errorCode": "RUNTIME_STOPPED",
+      "modelLabel": "Bonsai 8K",
+      "usage": null,
+      "ctxSize": 8192,
+      "decodeTps": null,
+      "reasoningMs": 1200,
+      "createdAt": "2026-12-16T10:00:01.000Z",
+      "version": 1,
+      "versionCount": 1,
+      "prevVersionId": null,
+      "nextVersionId": null,
+      "inContext": true
+    },
+    "error": {
+      "code": "RUNTIME_STOPPED",
+      "message": "Модель остановлена во время генерации; сохранён полученный текст"
+    }
+  },
+  "chatActive": {
+    "requestId": 4,
+    "conversationId": 3,
+    "assistantMessageId": 11
+  },
+  "chatContext": {
+    "limit": 8192,
+    "history": 82,
+    "draft": 5
   }
 }

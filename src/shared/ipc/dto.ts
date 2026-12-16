@@ -4,7 +4,7 @@
  * `contract.fixture.json`, which the Rust tests check too.
  */
 
-export type Settings = { sidebarCollapsed: boolean };
+export type Settings = { sidebarCollapsed: boolean; lastConversationId: number | null };
 
 export type StorageUsage = {
   dataDir: string;
@@ -50,6 +50,17 @@ export const BACKEND_ERROR_CODES = [
   "FOLDER_UNAVAILABLE",
   "UPDATE_IN_PROGRESS",
   "UPDATER_UNAVAILABLE",
+  "RUNTIME_NOT_READY",
+  "GENERATION_BUSY",
+  "GENERATION_ACTIVE",
+  "CONTEXT_EXCEEDED",
+  "RUNTIME_STOPPED",
+  "CONNECTION_LOST",
+  "TIMEOUT",
+  "SERVER_ERROR",
+  "RESPONSE_INVALID",
+  "RESPONSE_TOO_LARGE",
+  "NOT_FOUND",
   "INTERNAL",
 ] as const;
 export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];
@@ -79,7 +90,9 @@ function isStringOrNull(value: unknown): value is string | null {
 
 export function parseSettings(value: unknown): Settings | null {
   if (!isRecord(value) || typeof value.sidebarCollapsed !== "boolean") return null;
-  return { sidebarCollapsed: value.sidebarCollapsed };
+  const last = value.lastConversationId;
+  if (last !== null && !(typeof last === "number" && Number.isSafeInteger(last) && last > 0)) return null;
+  return { sidebarCollapsed: value.sidebarCollapsed, lastConversationId: last };
 }
 
 const isCount = (value: unknown): value is number =>
