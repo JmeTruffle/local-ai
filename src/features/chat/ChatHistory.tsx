@@ -253,7 +253,7 @@ export function ChatHistory({
               <p className="px-2 py-1 text-caption text-muted-foreground">Ничего не найдено</p>
             )}
             {search.status === "done" && search.hits.length > 0 && (
-              <ul className="grid gap-0.5">
+              <ul className="grid grid-cols-1 gap-0.5">
                 {search.hits.map((hit) => (
                   <li key={`${hit.conversationId}-${hit.messageId ?? "title"}`}>
                     <button
@@ -281,7 +281,7 @@ export function ChatHistory({
             {groups.map((group) => (
               <section key={group.label} aria-label={group.label} className="mb-3">
                 <h2 className="px-2 pb-1 text-meta font-semibold text-muted-foreground">{group.label}</h2>
-                <ul className="grid gap-0.5">
+                <ul className="grid grid-cols-1 gap-0.5">
                   {group.items.map((item) => (
                     <HistoryItem
                       key={item.id}

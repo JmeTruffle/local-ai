@@ -32,11 +32,36 @@ export function MessageList({
   const focused = useRef<number | null>(null);
 
   // Follow the end only while the user is there; never pull them back down.
+  // Content grows without new messages too (streaming, highlighting, rows
+  // with `content-visibility` getting their real height), so watch its size.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner) return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(inner);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  // Earlier messages are added above: keep what the user is reading in place.
+  const firstId = messages[0]?.id ?? null;
+  const shown = useRef<{ firstId: number | null; height: number }>({ firstId, height: 0 });
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || !atBottom.current || focusMessageId !== null) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages, focusMessageId]);
+    if (!el) return;
+    // A search hit is scrolled to by the effect below, after this one.
+    if (atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (shown.current.firstId !== firstId && shown.current.height > 0) {
+      el.scrollTop += el.scrollHeight - shown.current.height;
+    }
+    shown.current = { firstId, height: el.scrollHeight };
+  }, [messages, firstId]);
 
   // A search hit: scroll to it once.
   useEffect(() => {
@@ -60,7 +85,7 @@ export function MessageList({
         }}
         className="h-full overflow-y-auto"
       >
-        <div className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-6 wide:px-6">
+        <div ref={content} className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-6 wide:px-6">
           {hasEarlier && (
             <div className="flex justify-center">
               <Button variant="ghost" size="sm" onClick={onLoadEarlier}>
