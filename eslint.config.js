@@ -5,7 +5,17 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "src-tauri/target", "src-tauri/gen", "node_modules"] },
+  {
+    // Benchmark task tests compile against model answers in a temporary folder (scripts/bench/evaluate.mjs).
+    ignores: [
+      "dist",
+      "src-tauri/target",
+      "src-tauri/gen",
+      "node_modules",
+      "scripts/bench/tasks",
+      "scripts/bench/.work",
+    ],
+  },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

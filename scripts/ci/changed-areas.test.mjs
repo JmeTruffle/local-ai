@@ -45,6 +45,16 @@ describe("changed areas", () => {
     }
   });
 
+  it("benchmark tools need only the frontend", () => {
+    expect(
+      areas([
+        "scripts/bench/bench-bonsai.ps1",
+        "scripts/bench/tasks/rust-rle/tests.rs",
+        "scripts/bench/evaluate.mjs",
+      ]),
+    ).toEqual({ frontend: true, rust: false, release: false });
+  });
+
   it("version files run the version check of the frontend job", () => {
     for (const file of ["CHANGELOG.md", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]) {
       expect(areas([file]).frontend, file).toBe(true);

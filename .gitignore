@@ -24,3 +24,6 @@ Thumbs.db
 # Standalone tools build output; signing keys never live in the repo
 tools/*/target/
 *.key
+scripts/bench/.work/
+scripts/bench/corpus.txt
+scripts/bench/results/

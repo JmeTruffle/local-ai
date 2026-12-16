@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "rules": "Answer with exactly one fenced code block that contains the complete module, and nothing else: no tests, no usage example, no explanation.",
+  "tasks": [
+    {
+      "id": "ts-lru-cache",
+      "language": "typescript",
+      "fence": ["ts", "typescript"],
+      "prompt": "Write a TypeScript module (strict mode, noUncheckedIndexedAccess) that exports `class LruCache<K, V>`.\n- `constructor(capacity: number)` throws `RangeError` unless capacity is a positive integer.\n- `get size(): number` — number of entries.\n- `get(key: K): V | undefined` — returns the value and marks the key as most recently used; `undefined` if absent.\n- `set(key: K, value: V): void` — inserts or updates the value and marks the key as most recently used; when the size exceeds the capacity, removes the least recently used entry.\n- `has(key: K): boolean` — does not change recency; works for stored `undefined` values.\n- `delete(key: K): boolean` — true if an entry was removed.\n- `keys(): K[]` — keys from least to most recently used.\nNo dependencies."
+    },
+    {
+      "id": "ts-parse-duration",
+      "language": "typescript",
+      "fence": ["ts", "typescript"],
+      "prompt": "Write a TypeScript module (strict mode, noUncheckedIndexedAccess) that exports `function parseDuration(input: string): number` returning milliseconds.\n- Input is one or more parts `<number><unit>`; number is digits with an optional fractional part (`1`, `1.5`, no sign); unit is one of `d`, `h`, `m`, `s`, `ms` (24h, 60m, 60s, 1000ms).\n- Whitespace is allowed before, after and between parts, but not between a number and its unit.\n- Each unit appears at most once and units appear in descending order (d, h, m, s, ms).\n- The total is rounded to the nearest millisecond with `Math.round`.\n- Any other input, including an empty or blank string, a number without a unit, or an unknown unit, throws `SyntaxError`.\nExamples: `\"1h 30m\"` → 5400000, `\"1.5s\"` → 1500, `\"250ms\"` → 250. No dependencies."
+    },
+    {
+      "id": "react-use-debounced",
+      "language": "tsx",
+      "fence": ["tsx", "ts", "typescript"],
+      "prompt": "Write a React 19 + TypeScript (strict) module that exports the hook `function useDebouncedValue<T>(value: T, delayMs: number): T`.\n- On the first render it returns `value` immediately.\n- When `value` (or `delayMs`) changes, the returned value updates to the latest `value` only after `delayMs` milliseconds pass without further changes; every change restarts the timer.\n- No timer may stay pending after the component unmounts.\nUse only `react`."
+    },
+    {
+      "id": "react-todo-list",
+      "language": "tsx",
+      "fence": ["tsx", "jsx", "ts", "typescript"],
+      "prompt": "Write a React 19 + TypeScript (strict) module that exports the component `function TodoList()` (no props, local state only).\n- A form with a text input labelled exactly `Новая задача` (an associated `<label>`) and a submit button with the text `Добавить`. Submitting the form (button or Enter) adds an item with the trimmed text and clears the input; blank text is ignored.\n- Items render as `<li>` elements in insertion order. Each item has a checkbox whose accessible name is exactly the item text (for example a `<label>` wrapping the checkbox and the text). Clicking it toggles the item's done state. Items with equal text are independent.\n- Below the list, a paragraph shows exactly `Осталось: N`, where N is the number of items not done.\nUse only `react`."
+    },
+    {
+      "id": "py-roman",
+      "language": "python",
+      "fence": ["python", "py"],
+      "prompt": "Write a Python 3.12 module with two functions.\n- `to_roman(number: int) -> str`: standard Roman numerals with subtractive pairs (IV, IX, XL, XC, CD, CM). Raises `TypeError` if `number` is not an `int` (a `bool` is not accepted) and `ValueError` if it is outside 1..3999.\n- `from_roman(text: str) -> int`: accepts only the canonical uppercase form that `to_roman` produces (so `IIII`, `IC`, `VV`, lowercase, spaces and the empty string raise `ValueError`). Raises `TypeError` if `text` is not a `str`.\nStandard library only."
+    },
+    {
+      "id": "py-topo-sort",
+      "language": "python",
+      "fence": ["python", "py"],
+      "prompt": "Write a Python 3.12 module that defines `class CycleError(ValueError)` and `def topo_sort(deps: dict[str, list[str]]) -> list[str]`.\n- `deps[node]` lists the nodes that `node` depends on; a node named only as a dependency is still part of the graph. Duplicate dependencies are allowed.\n- Return every node exactly once, each after all of its dependencies. When several nodes are ready at the same time, take the alphabetically smallest first.\n- If the graph has a cycle, raise `CycleError` whose attribute `nodes` is the alphabetically sorted list of the nodes that lie on a cycle (not nodes that merely depend on one). A self-dependency is a cycle.\n- Do not modify the input.\nStandard library only."
+    },
+    {
+      "id": "rust-eval-expr",
+      "language": "rust",
+      "fence": ["rust", "rs"],
+      "prompt": "Write a Rust (edition 2021, std only, no `unsafe`, no panics on any input) module with:\n```\n#[derive(Debug, Clone, PartialEq)]\npub enum EvalError { Empty, UnexpectedChar(char), UnbalancedParens, UnexpectedEnd, UnexpectedToken, DivisionByZero }\npub fn eval(input: &str) -> Result<f64, EvalError>\n```\nIt evaluates arithmetic over f64 numbers (digits with an optional `.` fraction), binary `+ - * /` with usual precedence and left associativity, unary minus (repeatable, `--4` is 4), parentheses and arbitrary whitespace.\nErrors: blank input → `Empty`; a character that is not a digit, `.`, operator, parenthesis or whitespace → `UnexpectedChar(c)` (checked before parsing); parentheses that do not match → `UnbalancedParens` (checked before parsing); input that ends where an operand is expected (`1 +`) → `UnexpectedEnd`; a token in a wrong place (`1 2`) → `UnexpectedToken`; division by exactly zero → `DivisionByZero`.\nDo not write `fn main` or tests."
+    },
+    {
+      "id": "rust-rle",
+      "language": "rust",
+      "fence": ["rust", "rs"],
+      "prompt": "Write a Rust (edition 2021, std only, no `unsafe`, no panics on any input) module with:\n```\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum RleError { DigitInInput, MissingCount, ZeroCount, TrailingCount, CountTooLarge }\npub fn compress(input: &str) -> Result<String, RleError>\npub fn decompress(input: &str) -> Result<String, RleError>\n```\nRun-length encoding over Unicode chars: each run becomes its decimal count followed by the char, `\"aaabcc\"` → `\"3a1b2c\"`, `\"\"` → `\"\"`.\n- `compress` returns `DigitInInput` if the input contains an ASCII digit.\n- `decompress` reads `<count><char>` pairs: a char without a preceding count → `MissingCount`; a count that is zero or has a leading zero → `ZeroCount`; digits at the end without a char → `TrailingCount`; a count above 1_000_000 (or one that does not fit in u64) → `CountTooLarge`.\nDo not write `fn main` or tests."
+    }
+  ]
+}

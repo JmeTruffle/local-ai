@@ -31,6 +31,9 @@ const FRONTEND = [
   /^components\.json$/,
   /^public\//,
   /^scripts\/.*\.(mjs|js|ts)$/,
+  // Benchmark tools: the evaluator and its tasks are linted, formatted and
+  // tested here; the PowerShell runner is read by no check.
+  /^scripts\/bench\//,
   // Prettier formats these wherever they are; the workflow tests read workflows.
   /\.(json|ya?ml|css|html)$/,
   // Files carrying the app version (scripts/check-version.mjs).
