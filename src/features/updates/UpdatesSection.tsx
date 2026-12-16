@@ -4,8 +4,8 @@ import { type SyntheticEvent, useId, useRef } from "react";
 import type { PostponeReason, UpdateStatus } from "@/shared/ipc/updater";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Label } from "@/shared/ui/label";
+import { Mono, Section, SettingRow } from "@/shared/ui/layout";
 import { Switch } from "@/shared/ui/switch";
 
 import type { UseUpdater } from "./useUpdater";
@@ -27,7 +27,7 @@ function StateLine({ update }: { update: UpdateStatus }) {
   const { state } = update;
   switch (state.state) {
     case "idle":
-      return null;
+      return <p role="status">Проверка ещё не выполнялась.</p>;
     case "checking":
       return <p role="status">Проверка обновлений…</p>;
     case "upToDate":
@@ -48,13 +48,7 @@ function StateLine({ update }: { update: UpdateStatus }) {
     case "postponed":
       return <p role="status">{POSTPONED[state.reason]}</p>;
     case "failed":
-      return (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden />
-          <AlertTitle>Обновление не выполнено</AlertTitle>
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
-      );
+      return <p role="status">Обновление не выполнено.</p>;
   }
 }
 
@@ -105,15 +99,15 @@ function TokenForm({ updater, update }: { updater: UseUpdater; update: UpdateSta
     void updater.saveToken(value);
   };
   return (
-    <div className="grid gap-2">
-      <p className="text-sm">
+    <div className="grid gap-2 py-3">
+      <p className="text-caption text-muted-foreground">
         {update.tokenSaved
           ? "Токен GitHub сохранён в диспетчере учётных данных Windows."
           : "Для проверки приватных релизов нужен fine-grained токен GitHub с правом Contents: Read только на этот репозиторий."}
         {update.tokenExpiresAt !== null && ` Действует до ${update.tokenExpiresAt} (по данным GitHub).`}
       </p>
       <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
-        <div className="grid min-w-64 flex-1 gap-1">
+        <div className="grid min-w-56 flex-1 gap-1">
           <Label htmlFor={id}>{update.tokenSaved ? "Заменить токен" : "Токен"}</Label>
           <input
             id={id}
@@ -122,7 +116,7 @@ function TokenForm({ updater, update }: { updater: UseUpdater; update: UpdateSta
             autoComplete="off"
             spellCheck={false}
             placeholder="github_pat_…"
-            className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
+            className="h-8 rounded-md border border-input bg-background px-2 font-mono text-meta"
           />
         </div>
         <Button type="submit" variant="outline">
@@ -140,71 +134,91 @@ function TokenForm({ updater, update }: { updater: UseUpdater; update: UpdateSta
 
 export function UpdatesSection({ updater }: { updater: UseUpdater }) {
   const { view } = updater;
+  if (view.status === "loading") return <p className="text-caption text-muted-foreground">Загрузка…</p>;
+  if (view.status === "error") {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden />
+        <AlertTitle>Обновления недоступны</AlertTitle>
+        <AlertDescription>{view.error.message}</AlertDescription>
+      </Alert>
+    );
+  }
+  const { update } = view;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Обновления</CardTitle>
-        <CardDescription>
-          {view.status === "ready" ? `Текущая версия ${view.update.currentVersion}. ` : ""}
-          Только подписанные релизы этого приложения.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-4 text-sm">
-        {view.status === "loading" && <p className="text-muted-foreground">Загрузка…</p>}
-        {view.status === "error" && (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden />
-            <AlertTitle>Обновления недоступны</AlertTitle>
-            <AlertDescription>{view.error.message}</AlertDescription>
-          </Alert>
-        )}
-        {view.status === "ready" && (
-          <>
-            <StateLine update={view.update} />
-            {view.update.update?.notes && (
-              <div>
-                <p className="font-medium">Что нового в {view.update.update.version}</p>
-                <p className="whitespace-pre-wrap text-muted-foreground select-text">
-                  {view.update.update.notes}
-                </p>
+    <div className="grid gap-6">
+      <Section title="Версия">
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+            <div className="grid min-w-0 gap-0.5">
+              <span className="font-medium">
+                Установлена <Mono className="text-body">{update.currentVersion}</Mono>
+              </span>
+              <div className="text-caption text-muted-foreground tabular-nums">
+                <StateLine update={update} />
               </div>
-            )}
-            {view.update.downloaded && !view.update.restartRequired && (
-              <p className="text-muted-foreground">
-                При установке запущенная модель будет остановлена, внешний сервер — только отключён.
+            </div>
+            <Actions updater={updater} update={update} />
+          </div>
+          {update.state.state === "failed" && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden />
+              <AlertTitle>Обновление не выполнено</AlertTitle>
+              <AlertDescription>{update.state.message}</AlertDescription>
+            </Alert>
+          )}
+          {update.update?.notes && (
+            <div className="grid gap-1 rounded-lg border px-3 py-2">
+              <p className="text-caption font-semibold">Что нового в {update.update.version}</p>
+              <p className="whitespace-pre-wrap text-caption text-muted-foreground select-text">
+                {update.update.notes}
               </p>
-            )}
-            <Actions updater={updater} update={view.update} />
-            {view.actionError && (
-              <Alert variant="destructive">
-                <AlertCircle aria-hidden />
-                <AlertDescription>{view.actionError.message}</AlertDescription>
-              </Alert>
-            )}
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="update-auto-check">Проверять обновления автоматически (раз в сутки)</Label>
-              <Switch
-                id="update-auto-check"
-                checked={view.update.autoCheck}
-                disabled={view.pending}
-                onCheckedChange={updater.setAutoCheck}
-              />
             </div>
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="update-auto-install">
-                Устанавливать автоматически, когда модель не запущена
-              </Label>
-              <Switch
-                id="update-auto-install"
-                checked={view.update.autoInstall}
-                disabled={view.pending}
-                onCheckedChange={updater.setAutoInstall}
-              />
-            </div>
-            <TokenForm updater={updater} update={view.update} />
-          </>
-        )}
-      </CardContent>
-    </Card>
+          )}
+          {update.downloaded && !update.restartRequired && (
+            <p className="text-caption text-muted-foreground">
+              При установке запущенная модель будет остановлена, внешний сервер — только отключён.
+            </p>
+          )}
+          {view.actionError && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden />
+              <AlertDescription>{view.actionError.message}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      </Section>
+      <Section title="Параметры">
+        <div>
+          <SettingRow
+            label="Проверять автоматически"
+            htmlFor="update-auto-check"
+            description="Раз в сутки, только подписанные релизы этого приложения."
+          >
+            <Switch
+              id="update-auto-check"
+              checked={update.autoCheck}
+              disabled={view.pending}
+              onCheckedChange={updater.setAutoCheck}
+            />
+          </SettingRow>
+          <SettingRow
+            label="Устанавливать автоматически"
+            htmlFor="update-auto-install"
+            description="Только когда модель не запущена."
+          >
+            <Switch
+              id="update-auto-install"
+              checked={update.autoInstall}
+              disabled={view.pending}
+              onCheckedChange={updater.setAutoInstall}
+            />
+          </SettingRow>
+        </div>
+      </Section>
+      <Section title="Доступ к релизам">
+        <TokenForm updater={updater} update={update} />
+      </Section>
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import contract from "./contract.fixture.json";
-import { parseAppInfo, parseSettings, toIpcError } from "./dto";
+import { parseAppInfo, parseSettings, parseStorageUsage, toIpcError } from "./dto";
 
 describe("IPC contract (shared with Rust tests)", () => {
   it("parses the ready app info payload", () => {
@@ -13,13 +13,34 @@ describe("IPC contract (shared with Rust tests)", () => {
   });
 
   it("parses settings and backend errors", () => {
-    expect(parseSettings(contract.settings)).toEqual({ theme: "dark" });
+    expect(parseSettings(contract.settings)).toEqual({ sidebarCollapsed: true });
+    // A v0.2.1 payload shape is not accepted: the theme is gone from the contract.
+    expect(parseSettings({ theme: "dark" })).toBeNull();
     expect(toIpcError(contract.error)).toEqual(contract.error);
   });
 });
 
+describe("storage usage", () => {
+  it("parses the contract payload", () => {
+    expect(parseStorageUsage(contract.storageUsage)).toEqual(contract.storageUsage);
+    expect(parseStorageUsage({ ...contract.storageUsage, migratedFrom: null })?.migratedFrom).toBeNull();
+  });
+
+  it.each([
+    { bytes: -1 },
+    { bytes: 1.5 },
+    { files: "3" },
+    { incomplete: "no" },
+    { computedAtMs: null },
+    { dataDir: null },
+    { migratedFrom: 7 },
+  ])("rejects %j", (patch) => {
+    expect(parseStorageUsage({ ...contract.storageUsage, ...patch })).toBeNull();
+  });
+});
+
 describe("validators reject malformed payloads", () => {
-  it.each([null, "dark", [], {}, { theme: "purple" }, { theme: "Dark" }, { theme: 1 }])(
+  it.each([null, "dark", [], {}, { sidebarCollapsed: "true" }, { sidebarCollapsed: 1 }])(
     "parseSettings(%j) is null",
     (payload) => {
       expect(parseSettings(payload)).toBeNull();

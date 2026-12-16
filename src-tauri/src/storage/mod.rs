@@ -5,6 +5,7 @@ pub mod migrations;
 pub mod paths;
 pub mod profiles;
 pub mod settings;
+pub mod usage;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -193,7 +194,7 @@ fn backup_before_migration(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::settings::{self, Theme};
+    use crate::storage::settings;
 
     fn temp_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp dir")
@@ -218,13 +219,13 @@ mod tests {
         {
             let storage = Storage::open_in(dir.path()).expect("open");
             storage
-                .with_conn(|c| settings::save_theme(c, Theme::Dark))
+                .with_conn(|c| settings::save_sidebar_collapsed(c, true))
                 .expect("save");
         }
         let storage = Storage::open_in(dir.path()).expect("reopen");
         assert_eq!(storage.schema_version(), migrations::LATEST_VERSION);
         let loaded = storage.with_conn(settings::load).expect("load");
-        assert_eq!(loaded.theme, Theme::Dark);
+        assert!(loaded.sidebar_collapsed);
     }
 
     #[test]
@@ -270,7 +271,7 @@ mod tests {
             .expect("version");
         conn.pragma_update(None, "journal_mode", "WAL")
             .expect("wal");
-        settings::save_theme(&conn, Theme::Light).expect("theme");
+        settings::set_value(&conn, settings::LEGACY_THEME_KEY, "light").expect("theme");
     }
 
     #[test]
@@ -280,8 +281,15 @@ mod tests {
         version_one_database(&path);
         let storage = Storage::open(&path, &dir.path().join("backups")).expect("open");
         assert_eq!(storage.schema_version(), migrations::LATEST_VERSION);
-        let loaded = storage.with_conn(settings::load).expect("load");
-        assert_eq!(loaded.theme, Theme::Light);
+        storage.with_conn(settings::load).expect("load");
+        let theme = storage
+            .with_conn(|c| settings::get_value(c, settings::LEGACY_THEME_KEY))
+            .expect("get");
+        assert_eq!(
+            theme.as_deref(),
+            Some("light"),
+            "user data is carried over as is"
+        );
 
         let backup = dir
             .path()
@@ -375,7 +383,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let storage = Storage::open_in(dir.path()).expect("open");
         storage
-            .with_conn(|conn| settings::save_theme(conn, settings::Theme::Dark))
+            .with_conn(|conn| settings::save_sidebar_collapsed(conn, true))
             .expect("write");
         storage.close().expect("close");
         storage.close().expect("second close is a no-op");
@@ -386,7 +394,7 @@ mod tests {
         let wal = dir.path().join(format!("{DATABASE_FILE_NAME}-wal"));
         assert!(!wal.exists() || std::fs::metadata(&wal).expect("wal").len() == 0);
         let reopened = Storage::open_in(dir.path()).expect("reopen");
-        let theme = reopened.with_conn(settings::load).expect("load").theme;
-        assert_eq!(theme, settings::Theme::Dark);
+        let loaded = reopened.with_conn(settings::load).expect("load");
+        assert!(loaded.sidebar_collapsed);
     }
 }

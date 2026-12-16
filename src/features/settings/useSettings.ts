@@ -1,32 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getSettings, setTheme as setThemeCommand } from "@/shared/ipc/commands";
-import type { IpcError, Settings, Theme } from "@/shared/ipc/dto";
+import { getSettings, setSidebarCollapsed as setSidebarCollapsedCommand } from "@/shared/ipc/commands";
+import type { IpcError, Settings } from "@/shared/ipc/dto";
 
 export type SettingsState =
   | { status: "loading" }
   | { status: "error"; error: IpcError }
-  | { status: "ready"; settings: Settings; saving: boolean; saveError: IpcError | null };
+  | { status: "ready"; settings: Settings; saveError: IpcError | null };
 
 export type UseSettings = {
   state: SettingsState;
   reload: () => void;
-  setTheme: (theme: Theme) => void;
+  /** Shown at once; reverted with `saveError` if the backend refuses to store it. */
+  setSidebarCollapsed: (collapsed: boolean) => void;
 };
 
+/**
+ * Sidebar saves are sent one at a time: concurrent commands may reach SQLite in
+ * any order, so a later click could be overwritten by an earlier one. While a
+ * save is in flight only the latest wanted value is kept, and it is sent once
+ * the previous save ends; SQLite therefore ends with the last user action.
+ */
 export function useSettings(): UseSettings {
   const [state, setState] = useState<SettingsState>({ status: "loading" });
   const [loadToken, setLoadToken] = useState(0);
-  // Only the latest save may update state; older responses are stale.
-  const saveSeq = useRef(0);
+  // Value last confirmed by the backend; restored if the last save fails.
+  const confirmed = useRef<boolean | null>(null);
+  const wanted = useRef<boolean | null>(null);
+  const inFlight = useRef(false);
 
   useEffect(() => {
     let active = true;
     void getSettings().then((result) => {
       if (!active) return;
+      if (result.ok) confirmed.current = result.value.sidebarCollapsed;
       setState(
         result.ok
-          ? { status: "ready", settings: result.value, saving: false, saveError: null }
+          ? { status: "ready", settings: result.value, saveError: null }
           : { status: "error", error: result.error },
       );
     });
@@ -40,19 +50,38 @@ export function useSettings(): UseSettings {
     setLoadToken((token) => token + 1);
   }, []);
 
-  const setTheme = useCallback((theme: Theme) => {
-    const seq = ++saveSeq.current;
-    setState((prev) => (prev.status === "ready" ? { ...prev, saving: true, saveError: null } : prev));
-    void setThemeCommand(theme).then((result) => {
-      if (seq !== saveSeq.current) return;
+  const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    setState((prev) =>
+      prev.status === "ready"
+        ? { ...prev, settings: { ...prev.settings, sidebarCollapsed: collapsed }, saveError: null }
+        : prev,
+    );
+    wanted.current = collapsed;
+    if (inFlight.current) return;
+    inFlight.current = true;
+    void (async () => {
+      let sent: boolean;
+      let result: Awaited<ReturnType<typeof setSidebarCollapsedCommand>>;
+      do {
+        sent = wanted.current ?? collapsed;
+        result = await setSidebarCollapsedCommand(sent);
+        if (result.ok) confirmed.current = result.value.sidebarCollapsed;
+        // The user changed it again meanwhile: store the newest choice next.
+      } while (wanted.current !== sent);
+      inFlight.current = false;
+      const final = result;
       setState((prev) => {
         if (prev.status !== "ready") return prev;
-        return result.ok
-          ? { status: "ready", settings: result.value, saving: false, saveError: null }
-          : { ...prev, saving: false, saveError: result.error };
+        if (final.ok) return { status: "ready", settings: final.value, saveError: null };
+        const restored = confirmed.current ?? !sent;
+        return {
+          ...prev,
+          settings: { ...prev.settings, sidebarCollapsed: restored },
+          saveError: final.error,
+        };
       });
-    });
+    })();
   }, []);
 
-  return { state, reload, setTheme };
+  return { state, reload, setSidebarCollapsed };
 }

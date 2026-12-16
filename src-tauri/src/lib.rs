@@ -1,6 +1,7 @@
 mod app_info;
 mod commands;
 mod error;
+mod folders;
 pub mod runtime;
 mod runtime_service;
 mod settings_service;
@@ -8,7 +9,6 @@ mod state;
 mod storage;
 mod tls;
 mod updater;
-mod window_theme;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,13 +138,7 @@ pub fn run() {
             let Some(paths) = state.paths.as_ref() else {
                 return Ok(());
             };
-            let window = create_main_window(app, paths)?;
-            if let Some(storage) = state.storage() {
-                match storage.with_conn(storage::settings::load) {
-                    Ok(settings) => window_theme::apply(&window, settings.theme),
-                    Err(error) => tracing::warn!(%error, "cannot read stored theme"),
-                }
-            }
+            create_main_window(app, paths)?;
             let handle = app.handle().clone();
             let emit: EmitFn = Arc::new(move |snapshot| {
                 if let Err(error) = handle.emit_to(MAIN_WINDOW, RUNTIME_EVENT, snapshot) {
@@ -181,7 +175,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
             commands::get_settings,
-            commands::set_theme,
+            commands::set_sidebar_collapsed,
+            commands::storage_usage,
+            commands::open_folder,
             commands::runtime_overview,
             commands::runtime_select_install,
             commands::runtime_set_profile,
@@ -301,4 +297,31 @@ fn on_exit_requested(handle: &tauri::AppHandle, api: &tauri::ExitRequestApi) {
         EXIT_ALLOWED.store(true, Ordering::SeqCst);
         handle.exit(0);
     });
+}
+
+#[cfg(test)]
+mod window_config_tests {
+    use serde_json::Value;
+
+    const CONFIG: &str = include_str!("../tauri.conf.json");
+    const STYLES: &str = include_str!("../../src/styles.css");
+
+    /// The app is dark only: the title bar, WebView2 menus and the first frame
+    /// before the page paints must not flash white.
+    #[test]
+    fn main_window_is_dark_from_the_first_frame() {
+        let config: Value = serde_json::from_str(CONFIG).expect("tauri.conf.json");
+        let window = config["app"]["windows"]
+            .as_array()
+            .expect("windows")
+            .iter()
+            .find(|w| w["label"] == super::MAIN_WINDOW)
+            .expect("main window");
+        assert_eq!(window["theme"], "Dark");
+        let background = window["backgroundColor"].as_str().expect("backgroundColor");
+        assert!(
+            STYLES.contains(&format!("--background: {background};")),
+            "window background {background} must equal the CSS --background token"
+        );
+    }
 }

@@ -4,7 +4,7 @@
 use crate::error::{ErrorCode, IpcError};
 use crate::state::AppState;
 use crate::storage::StorageError;
-use crate::storage::settings::{self, Settings, Theme};
+use crate::storage::settings::{self, Settings};
 
 fn storage_error(error: StorageError) -> IpcError {
     tracing::error!(%error, "settings storage operation failed");
@@ -23,21 +23,15 @@ pub fn get(state: &AppState) -> Result<Settings, IpcError> {
     storage.with_conn(settings::load).map_err(storage_error)
 }
 
-/// Validates and persists the theme. Returns the theme actually stored.
-pub fn set_theme(state: &AppState, raw: &str) -> Result<Theme, IpcError> {
-    let theme = Theme::parse(raw).ok_or_else(|| {
-        // Echo at most a short prefix: the value comes from the untrusted WebView.
-        let shown: String = raw.chars().take(32).collect();
-        IpcError::new(
-            ErrorCode::InvalidArgument,
-            format!("Неподдерживаемая тема {shown:?}"),
-        )
-    })?;
+/// Persists the sidebar choice and returns the settings as stored.
+pub fn set_sidebar_collapsed(state: &AppState, collapsed: bool) -> Result<Settings, IpcError> {
     let storage = state.storage().ok_or_else(unavailable)?;
     storage
-        .with_conn(|conn| settings::save_theme(conn, theme))
-        .map_err(storage_error)?;
-    Ok(theme)
+        .with_conn(|conn| {
+            settings::save_sidebar_collapsed(conn, collapsed)?;
+            settings::load(conn)
+        })
+        .map_err(storage_error)
 }
 
 #[cfg(test)]
@@ -54,27 +48,19 @@ mod tests {
     }
 
     #[test]
-    fn set_theme_validates_input_before_touching_storage() {
+    fn sidebar_choice_persists_across_reopen() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let state = ready_state(dir.path());
-        let error = set_theme(&state, "purple").expect_err("must fail");
-        assert_eq!(error.code, ErrorCode::InvalidArgument);
-        let long = "x".repeat(10_000);
-        let error = set_theme(&state, &long).expect_err("must fail");
-        assert!(error.message.chars().count() < 64, "{}", error.message);
-        assert_eq!(get(&state).expect("get").theme, Theme::System);
-    }
-
-    #[test]
-    fn set_theme_persists_across_reopen() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        assert_eq!(
-            set_theme(&ready_state(dir.path()), "light").expect("set"),
-            Theme::Light
+        assert!(
+            !get(&ready_state(dir.path()))
+                .expect("get")
+                .sidebar_collapsed
         );
-        assert_eq!(
-            get(&ready_state(dir.path())).expect("get").theme,
-            Theme::Light
+        let stored = set_sidebar_collapsed(&ready_state(dir.path()), true).expect("set");
+        assert!(stored.sidebar_collapsed);
+        assert!(
+            get(&ready_state(dir.path()))
+                .expect("get")
+                .sidebar_collapsed
         );
     }
 
@@ -92,7 +78,7 @@ mod tests {
             ErrorCode::StorageUnavailable
         );
         assert_eq!(
-            set_theme(&state, "dark").expect_err("set").code,
+            set_sidebar_collapsed(&state, true).expect_err("set").code,
             ErrorCode::StorageUnavailable
         );
     }

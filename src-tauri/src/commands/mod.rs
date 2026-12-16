@@ -12,13 +12,14 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::app_info::{self, AppInfo};
 use crate::error::{ErrorCode, IpcError};
+use crate::folders::{self, Folder};
 use crate::runtime::supervisor::{RuntimeSnapshot, Supervisor};
 use crate::runtime_service::{self, RuntimeSettings};
 use crate::settings_service;
 use crate::state::AppState;
-use crate::storage::settings::{Settings, Theme};
+use crate::storage::settings::Settings;
+use crate::storage::usage::{self, StorageUsage};
 use crate::updater::gate::MaintenanceGate;
-use crate::window_theme;
 
 type SharedState = Arc<AppState>;
 
@@ -51,17 +52,39 @@ pub async fn get_settings(state: State<'_, SharedState>) -> Result<Settings, Ipc
 }
 
 #[tauri::command]
-pub async fn set_theme(
-    app: AppHandle,
+pub async fn set_sidebar_collapsed(
     state: State<'_, SharedState>,
-    theme: String,
+    collapsed: bool,
 ) -> Result<Settings, IpcError> {
-    let stored: Theme =
-        run_blocking(&state, move |s| settings_service::set_theme(s, &theme)).await?;
-    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
-        window_theme::apply(&window, stored);
-    }
-    Ok(Settings { theme: stored })
+    run_blocking(&state, move |s| {
+        settings_service::set_sidebar_collapsed(s, collapsed)
+    })
+    .await
+}
+
+/// One walk of the data folder at a time, shared by overlapping requests.
+static USAGE_SCAN: usage::SingleScan = usage::SingleScan::new();
+
+/// Size of the data folder; walks the folder on a blocking thread.
+#[tauri::command]
+pub async fn storage_usage(state: State<'_, SharedState>) -> Result<StorageUsage, IpcError> {
+    run_blocking(&state, |s| {
+        let paths = s.paths.as_ref().ok_or_else(|| {
+            IpcError::new(ErrorCode::FolderUnavailable, "Папка данных не определена")
+        })?;
+        Ok(USAGE_SCAN.measure(paths.root()))
+    })
+    .await
+}
+
+/// Opens the data or logs folder in Explorer; `folder` is "data" or "logs".
+#[tauri::command]
+pub async fn open_folder(state: State<'_, SharedState>, folder: String) -> Result<(), IpcError> {
+    let folder = Folder::parse(&folder)?;
+    run_blocking(&state, move |s| {
+        folders::open(&folders::resolve(s, folder)?)
+    })
+    .await
 }
 
 /// The runtime supervisor, or why it could not be created.

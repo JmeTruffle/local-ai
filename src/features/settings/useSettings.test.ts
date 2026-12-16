@@ -15,14 +15,13 @@ describe("useSettings", () => {
   });
 
   it("loads settings under StrictMode", async () => {
-    invokeMock.mockResolvedValue({ theme: "dark" });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: true });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     expect(result.current.state.status).toBe("loading");
     await waitFor(() => {
       expect(result.current.state).toEqual({
         status: "ready",
-        settings: { theme: "dark" },
-        saving: false,
+        settings: { sidebarCollapsed: true },
         saveError: null,
       });
     });
@@ -38,7 +37,7 @@ describe("useSettings", () => {
         error: { code: "STORAGE_UNAVAILABLE", message: "нет БД" },
       });
     });
-    invokeMock.mockResolvedValue({ theme: "light" });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
     act(() => {
       result.current.reload();
     });
@@ -47,52 +46,103 @@ describe("useSettings", () => {
     });
   });
 
-  it("keeps the previous theme and shows the error when saving fails", async () => {
-    invokeMock.mockResolvedValue({ theme: "system" });
-    const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
+  async function ready(collapsed: boolean) {
+    invokeMock.mockResolvedValue({ sidebarCollapsed: collapsed });
+    const hook = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
-      expect(result.current.state.status).toBe("ready");
+      expect(hook.result.current.state.status).toBe("ready");
     });
-    invokeMock.mockRejectedValue({ code: "STORAGE_FAILURE", message: "disk full" });
+    invokeMock.mockReset();
+    return hook;
+  }
+
+  /** Backend whose saves finish only when the test says so, like a slow disk. */
+  function slowBackend() {
+    const pending: { value: boolean; done: ReturnType<typeof deferred<unknown>> }[] = [];
+    invokeMock.mockImplementation((command: string, args?: unknown) => {
+      expect(command).toBe("set_sidebar_collapsed");
+      const done = deferred<unknown>();
+      pending.push({ value: (args as { collapsed: boolean }).collapsed, done });
+      return done.promise;
+    });
+    return pending;
+  }
+
+  it("sends rapid toggles one at a time so the stored value is the last action", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
     act(() => {
-      result.current.setTheme("dark");
+      result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
+      result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
     });
-    await waitFor(() => {
-      expect(result.current.state).toEqual({
-        status: "ready",
-        settings: { theme: "system" },
-        saving: false,
-        saveError: { code: "STORAGE_FAILURE", message: "disk full" },
-      });
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    expect(pending.map((p) => p.value)).toEqual([true]);
+    await act(async () => {
+      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      await pending[0]?.done.promise;
+    });
+    // The second save starts only after the first ended and carries the latest choice.
+    expect(pending.map((p) => p.value)).toEqual([true, false]);
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    await act(async () => {
+      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      await pending[1]?.done.promise;
+    });
+    expect(pending).toHaveLength(2);
+    expect(result.current.state).toEqual({
+      status: "ready",
+      settings: { sidebarCollapsed: false },
+      saveError: null,
     });
   });
 
-  it("ignores a stale save response that arrives after a newer one", async () => {
-    invokeMock.mockResolvedValue({ theme: "system" });
-    const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
-    await waitFor(() => {
-      expect(result.current.state.status).toBe("ready");
-    });
-    const first = deferred<unknown>();
-    const second = deferred<unknown>();
-    invokeMock.mockReset();
-    invokeMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  it("restores the last stored value when the final save fails", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
     act(() => {
-      result.current.setTheme("dark");
-      result.current.setTheme("light");
+      result.current.setSidebarCollapsed(true);
     });
     await act(async () => {
-      second.resolve({ theme: "light" });
-      await second.promise;
+      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      await pending[0]?.done.promise;
     });
+    act(() => {
+      result.current.setSidebarCollapsed(false);
+    });
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
     await act(async () => {
-      first.resolve({ theme: "dark" });
-      await first.promise;
+      pending[1]?.done.reject({ code: "STORAGE_FAILURE", message: "disk full" });
+      await pending[1]?.done.promise.catch(() => undefined);
     });
-    expect(result.current.state).toMatchObject({
+    expect(result.current.state).toEqual({
       status: "ready",
-      settings: { theme: "light" },
-      saving: false,
+      settings: { sidebarCollapsed: true },
+      saveError: { code: "STORAGE_FAILURE", message: "disk full" },
+    });
+  });
+
+  it("keeps going with the newest choice when an earlier save fails", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
+    act(() => {
+      result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
+    });
+    await act(async () => {
+      pending[0]?.done.reject({ code: "STORAGE_FAILURE", message: "busy" });
+      await pending[0]?.done.promise.catch(() => undefined);
+    });
+    expect(pending.map((p) => p.value)).toEqual([true, false]);
+    await act(async () => {
+      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      await pending[1]?.done.promise;
+    });
+    expect(result.current.state).toEqual({
+      status: "ready",
+      settings: { sidebarCollapsed: false },
+      saveError: null,
     });
   });
 
@@ -103,7 +153,7 @@ describe("useSettings", () => {
     const { result, unmount } = renderHook(() => useSettings(), { reactStrictMode: true });
     unmount();
     await act(async () => {
-      pending.resolve({ theme: "dark" });
+      pending.resolve({ sidebarCollapsed: false });
       await pending.promise;
     });
     expect(result.current.state.status).toBe("loading");

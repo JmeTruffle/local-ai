@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getSettings, setTheme } from "./commands";
+import { getSettings, setSidebarCollapsed } from "./commands";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const invokeMock = vi.mocked(invoke);
@@ -12,13 +12,13 @@ describe("typed IPC facade", () => {
   });
 
   it("sends the exact command and arguments", async () => {
-    invokeMock.mockResolvedValue({ theme: "light" });
-    await expect(setTheme("light")).resolves.toEqual({ ok: true, value: { theme: "light" } });
-    expect(invokeMock).toHaveBeenCalledWith("set_theme", { theme: "light" });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: true });
+    await expect(setSidebarCollapsed(true)).resolves.toEqual({ ok: true, value: { sidebarCollapsed: true } });
+    expect(invokeMock).toHaveBeenCalledWith("set_sidebar_collapsed", { collapsed: true });
   });
 
   it("returns INVALID_RESPONSE for a payload that fails validation", async () => {
-    invokeMock.mockResolvedValue({ theme: "neon" });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: "yes" });
     const result = await getSettings();
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("INVALID_RESPONSE");

@@ -6,11 +6,13 @@ import { invoke } from "@tauri-apps/api/core";
 
 import {
   type AppInfo,
+  type Folder,
   type IpcResult,
   type Settings,
-  type Theme,
+  type StorageUsage,
   parseAppInfo,
   parseSettings,
+  parseStorageUsage,
   toIpcError,
 } from "./dto";
 import {
@@ -51,8 +53,18 @@ export function getSettings(): Promise<IpcResult<Settings>> {
   return call("get_settings", parseSettings);
 }
 
-export function setTheme(theme: Theme): Promise<IpcResult<Settings>> {
-  return call("set_theme", parseSettings, { theme });
+export function setSidebarCollapsed(collapsed: boolean): Promise<IpcResult<Settings>> {
+  return call("set_sidebar_collapsed", parseSettings, { collapsed });
+}
+
+/** Walks the data folder in Rust; call on demand, not on every render. */
+export function getStorageUsage(): Promise<IpcResult<StorageUsage>> {
+  return call("storage_usage", parseStorageUsage);
+}
+
+/** The path is resolved in Rust; the WebView only names the folder. */
+export function openFolder(folder: Folder): Promise<IpcResult<true>> {
+  return call("open_folder", parseUnit, { folder });
 }
 
 export function getRuntimeOverview(): Promise<IpcResult<RuntimeOverview>> {

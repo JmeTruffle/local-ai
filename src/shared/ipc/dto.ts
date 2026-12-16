@@ -4,10 +4,20 @@
  * `contract.fixture.json`, which the Rust tests check too.
  */
 
-export const THEMES = ["system", "dark", "light"] as const;
-export type Theme = (typeof THEMES)[number];
+export type Settings = { sidebarCollapsed: boolean };
 
-export type Settings = { theme: Theme };
+export type StorageUsage = {
+  dataDir: string;
+  bytes: number;
+  files: number;
+  /** Some entries could not be read; `bytes` is a lower bound. */
+  incomplete: boolean;
+  computedAtMs: number;
+  migratedFrom: string | null;
+};
+
+/** Folders the backend can open in Explorer. */
+export type Folder = "data" | "logs";
 
 export type StorageStatus =
   | { state: "ready"; databasePath: string; schemaVersion: number }
@@ -37,6 +47,7 @@ export const BACKEND_ERROR_CODES = [
   "SHUTTING_DOWN",
   "SUPERVISOR_UNAVAILABLE",
   "DIALOG_FAILED",
+  "FOLDER_UNAVAILABLE",
   "UPDATE_IN_PROGRESS",
   "UPDATER_UNAVAILABLE",
   "INTERNAL",
@@ -66,13 +77,34 @@ function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
-export function isTheme(value: unknown): value is Theme {
-  return isString(value) && (THEMES as readonly string[]).includes(value);
+export function parseSettings(value: unknown): Settings | null {
+  if (!isRecord(value) || typeof value.sidebarCollapsed !== "boolean") return null;
+  return { sidebarCollapsed: value.sidebarCollapsed };
 }
 
-export function parseSettings(value: unknown): Settings | null {
-  if (!isRecord(value) || !isTheme(value.theme)) return null;
-  return { theme: value.theme };
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export function parseStorageUsage(value: unknown): StorageUsage | null {
+  if (
+    !isRecord(value) ||
+    !isString(value.dataDir) ||
+    !isCount(value.bytes) ||
+    !isCount(value.files) ||
+    typeof value.incomplete !== "boolean" ||
+    !isCount(value.computedAtMs) ||
+    !isStringOrNull(value.migratedFrom)
+  ) {
+    return null;
+  }
+  return {
+    dataDir: value.dataDir,
+    bytes: value.bytes,
+    files: value.files,
+    incomplete: value.incomplete,
+    computedAtMs: value.computedAtMs,
+    migratedFrom: value.migratedFrom,
+  };
 }
 
 function parseStorageStatus(value: unknown): StorageStatus | null {

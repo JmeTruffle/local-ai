@@ -26,6 +26,9 @@ use super::paths::StoragePaths;
 /// Written to the new data folder after a successful migration; records
 /// where the old copy is so the user can delete it after checking.
 pub const MIGRATION_RECORD: &str = "migrated-from-appdata.txt";
+/// First line of the migration record, followed by the source folder
+/// (read back by `usage` for the settings page).
+pub const MIGRATED_FROM_PREFIX: &str = "Данные перенесены из ";
 /// Written to the old folder after a successful migration.
 pub const MOVED_MARKER: &str = "local-ai-data-moved.txt";
 const IN_PROGRESS: &str = "local-ai.sqlite3.migrating";
@@ -104,7 +107,7 @@ pub fn migrate(legacy_dir: &Path, paths: &StoragePaths) -> Result<Outcome, Migra
         tracing::warn!(%error, "cannot mark the old data folder as moved");
     }
     let record = format!(
-        "Данные перенесены из {}\nИсходная папка не изменена (добавлен только файл {MOVED_MARKER}); её можно удалить после проверки.\n{logs_note}",
+        "{MIGRATED_FROM_PREFIX}{}\nИсходная папка не изменена (добавлен только файл {MOVED_MARKER}); её можно удалить после проверки.\n{logs_note}",
         legacy_dir.display()
     );
     if let Err(error) = fs::write(paths.root().join(MIGRATION_RECORD), record) {
@@ -251,7 +254,14 @@ fn copy_files(from: &Path, target: &Path, wanted: fn(&str) -> bool) -> Result<()
 mod tests {
     use super::*;
     use crate::storage::Storage;
-    use crate::storage::settings::{self, Theme};
+    use crate::storage::settings;
+
+    /// A settings row from the old installation proves the database was carried over.
+    fn stored_theme(storage: &Storage) -> Option<String> {
+        storage
+            .with_conn(|c| settings::get_value(c, settings::LEGACY_THEME_KEY))
+            .expect("read")
+    }
 
     struct Fixture {
         _dir: tempfile::TempDir,
@@ -279,7 +289,7 @@ mod tests {
     fn legacy_database(dir: &Path) -> Storage {
         let storage = Storage::open_in(dir).expect("legacy db");
         storage
-            .with_conn(|conn| settings::save_theme(conn, Theme::Dark))
+            .with_conn(|conn| settings::set_value(conn, settings::LEGACY_THEME_KEY, "dark"))
             .expect("theme");
         storage
     }
@@ -326,8 +336,8 @@ mod tests {
         assert_eq!(snapshot(&f.legacy), before, "source must not change");
 
         let moved = Storage::open_at(&f.paths).expect("open migrated");
-        let theme = moved.with_conn(settings::load).expect("load").theme;
-        assert_eq!(theme, Theme::Dark);
+        let theme = stored_theme(&moved);
+        assert_eq!(theme, Some("dark".to_owned()));
         assert_eq!(
             fs::read(f.paths.backups().join("local-ai.sqlite3.v1.bak")).expect("bak"),
             b"backup made by v0.2.0"
@@ -349,10 +359,7 @@ mod tests {
         migrate(&f.legacy, &f.paths).expect("migrate");
         drop(legacy);
         let moved = Storage::open_at(&f.paths).expect("open migrated");
-        assert_eq!(
-            moved.with_conn(settings::load).expect("load").theme,
-            Theme::Dark
-        );
+        assert_eq!(stored_theme(&moved), Some("dark".to_owned()));
     }
 
     #[test]
@@ -362,7 +369,7 @@ mod tests {
         migrate(&f.legacy, &f.paths).expect("first");
         let current = Storage::open_at(&f.paths).expect("open");
         current
-            .with_conn(|conn| settings::save_theme(conn, Theme::Light))
+            .with_conn(|conn| settings::set_value(conn, settings::LEGACY_THEME_KEY, "light"))
             .expect("change after migration");
         drop(current);
 
@@ -371,10 +378,7 @@ mod tests {
             Outcome::NotNeeded
         );
         let current = Storage::open_at(&f.paths).expect("open");
-        assert_eq!(
-            current.with_conn(settings::load).expect("load").theme,
-            Theme::Light
-        );
+        assert_eq!(stored_theme(&current), Some("light".to_owned()));
     }
 
     #[test]
@@ -523,7 +527,7 @@ mod tests {
         fs::write(install.join("local-ai.exe"), b"v0.2.1").expect("exe");
         let storage = Storage::open_at(&f.paths).expect("create");
         storage
-            .with_conn(|conn| settings::save_theme(conn, Theme::Dark))
+            .with_conn(|conn| settings::set_value(conn, settings::LEGACY_THEME_KEY, "dark"))
             .expect("theme");
         drop(storage);
 
@@ -538,9 +542,6 @@ mod tests {
             Outcome::NotNeeded
         );
         let storage = Storage::open_at(&paths).expect("reopen");
-        assert_eq!(
-            storage.with_conn(settings::load).expect("load").theme,
-            Theme::Dark
-        );
+        assert_eq!(stored_theme(&storage), Some("dark".to_owned()));
     }
 }
