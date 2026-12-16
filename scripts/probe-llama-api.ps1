@@ -67,6 +67,8 @@ $key = -join ($bytes | ForEach-Object { $_.ToString("x2") })
 function Save([string]$Name, [string]$Text) {
     # Defence in depth: the key must never reach a file.
     if ($Text.Contains($key)) { throw "internal error: key in output $Name" }
+    # Chunks carry the model path ("model" field): keep only the file name.
+    $Text = $Text.Replace($model.FullName.Replace("\", "\\"), $model.Name).Replace($model.FullName, $model.Name)
     [System.IO.File]::WriteAllText((Join-Path $OutDir $Name), $Text, (New-Object System.Text.UTF8Encoding $false))
     Write-Output "  записано: $Name ($($Text.Length) символов)"
 }

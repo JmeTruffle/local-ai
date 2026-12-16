@@ -143,6 +143,7 @@ mod contract_tests {
     fn settings_and_error_match_contract() {
         let settings = serde_json::to_value(Settings {
             sidebar_collapsed: true,
+            last_conversation_id: Some(7),
         })
         .expect("settings");
         assert_eq!(settings, fixture("settings"));

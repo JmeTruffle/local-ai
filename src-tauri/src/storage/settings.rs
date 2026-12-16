@@ -14,11 +14,27 @@ pub const LEGACY_THEME_KEY: &str = "theme";
 pub struct Settings {
     /// Sidebar collapsed by the user (button or Ctrl+B); restored on start.
     pub sidebar_collapsed: bool,
+    /// Conversation open when the app was closed; reopened on start.
+    pub last_conversation_id: Option<i64>,
 }
 
 pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
     let sidebar_collapsed = get_flag(conn, SIDEBAR_COLLAPSED_KEY, false)?;
-    Ok(Settings { sidebar_collapsed })
+    // A damaged value only loses the convenience, never blocks settings.
+    let last_conversation_id = get_value(conn, LAST_CONVERSATION_KEY)?
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|id| *id > 0);
+    Ok(Settings {
+        sidebar_collapsed,
+        last_conversation_id,
+    })
+}
+
+pub fn save_last_conversation(conn: &Connection, id: Option<i64>) -> Result<(), StorageError> {
+    match id {
+        Some(id) => set_value(conn, LAST_CONVERSATION_KEY, &id.to_string()),
+        None => delete_value(conn, LAST_CONVERSATION_KEY),
+    }
 }
 
 pub fn save_sidebar_collapsed(conn: &Connection, collapsed: bool) -> Result<(), StorageError> {
@@ -37,6 +53,7 @@ pub const UPDATER_AUTO_CHECK_KEY: &str = "updater.auto_check";
 pub const UPDATER_AUTO_INSTALL_KEY: &str = "updater.auto_install";
 pub const SIDEBAR_COLLAPSED_KEY: &str = "ui.sidebar_collapsed";
 pub const UPDATER_LAST_CHECK_KEY: &str = "updater.last_check_at";
+pub const LAST_CONVERSATION_KEY: &str = "ui.last_conversation_id";
 
 pub fn get_value(conn: &Connection, key: &str) -> Result<Option<String>, StorageError> {
     Ok(conn
@@ -130,6 +147,18 @@ mod tests {
                 "the old row is not rewritten or deleted"
             );
         }
+    }
+
+    #[test]
+    fn last_conversation_round_trips_and_ignores_garbage() {
+        let conn = memory_db();
+        assert_eq!(load(&conn).expect("default").last_conversation_id, None);
+        save_last_conversation(&conn, Some(42)).expect("save");
+        assert_eq!(load(&conn).expect("load").last_conversation_id, Some(42));
+        set_value(&conn, LAST_CONVERSATION_KEY, "x").expect("damage");
+        assert_eq!(load(&conn).expect("load").last_conversation_id, None);
+        save_last_conversation(&conn, None).expect("clear");
+        assert_eq!(get_value(&conn, LAST_CONVERSATION_KEY).expect("get"), None);
     }
 
     #[test]

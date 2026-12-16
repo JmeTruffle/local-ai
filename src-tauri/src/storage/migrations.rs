@@ -7,6 +7,7 @@ use super::StorageError;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_runtime.sql"),
+    include_str!("../../migrations/0003_chat.sql"),
 ];
 
 /// Schema version this build of the application expects.

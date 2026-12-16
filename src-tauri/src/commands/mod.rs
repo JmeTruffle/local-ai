@@ -1,6 +1,7 @@
 //! Thin Tauri command handlers: move work off the UI thread, delegate to
 //! services and map results to IPC DTOs. No business logic here.
 
+pub mod chat;
 pub mod updater;
 
 use std::path::PathBuf;
@@ -58,6 +59,17 @@ pub async fn set_sidebar_collapsed(
 ) -> Result<Settings, IpcError> {
     run_blocking(&state, move |s| {
         settings_service::set_sidebar_collapsed(s, collapsed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_last_conversation(
+    state: State<'_, SharedState>,
+    conversation_id: Option<i64>,
+) -> Result<Settings, IpcError> {
+    run_blocking(&state, move |s| {
+        settings_service::set_last_conversation(s, conversation_id)
     })
     .await
 }

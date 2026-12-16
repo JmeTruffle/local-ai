@@ -184,6 +184,21 @@ enum Command {
     Disconnect(Reply),
     Shutdown(oneshot::Sender<()>),
     Snapshot(oneshot::Sender<RuntimeSnapshot>),
+    Endpoint(oneshot::Sender<Option<Endpoint>>),
+}
+
+/// How to reach the server of the current generation for chat requests.
+/// Lives only in Rust: the key never reaches the WebView or logs.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    pub generation: u64,
+    pub port: u16,
+    /// `None` for an external server (we do not know its key).
+    pub api_key: Option<Arc<ApiKey>>,
+    /// Managed server: profile the model was started with.
+    pub profile_id: Option<String>,
+    /// Context size reported by `/props` at readiness (managed server only).
+    pub ctx_size: Option<u64>,
 }
 
 /// Cloneable handle to the supervisor actor.
@@ -191,6 +206,7 @@ enum Command {
 pub struct Supervisor {
     commands: mpsc::Sender<Command>,
     tail: Arc<LogTail>,
+    active: watch::Receiver<Option<u64>>,
 }
 
 impl Supervisor {
@@ -201,7 +217,9 @@ impl Supervisor {
         let (commands, command_rx) = mpsc::channel(32);
         let (events, event_rx) = mpsc::unbounded_channel();
         let tail = Arc::new(LogTail::default());
+        let (active_tx, active) = watch::channel(None);
         let actor = Actor {
+            active: active_tx,
             config,
             emit,
             http,
@@ -222,7 +240,11 @@ impl Supervisor {
             last_build: None,
         };
         tauri::async_runtime::spawn(actor.run(command_rx, event_rx));
-        Ok(Self { commands, tail })
+        Ok(Self {
+            commands,
+            tail,
+            active,
+        })
     }
 
     async fn request<T>(
@@ -256,6 +278,20 @@ impl Supervisor {
 
     pub async fn snapshot(&self) -> Result<RuntimeSnapshot, CommandError> {
         self.request(Command::Snapshot).await
+    }
+
+    /// The server to send chat requests to, if one is ready (managed) or
+    /// connected (external). Answered by the actor, so it is consistent with
+    /// [`Supervisor::active_generation`].
+    pub async fn endpoint(&self) -> Result<Option<Endpoint>, CommandError> {
+        self.request(Command::Endpoint).await
+    }
+
+    /// Generation of the usable server, `None` when there is none. Changes
+    /// (in the actor, before any reply to a later command) whenever the
+    /// server stops, fails, starts again or the external one is disconnected.
+    pub fn active_generation(&self) -> watch::Receiver<Option<u64>> {
+        self.active.clone()
     }
 
     /// Stops any owned process and refuses new starts. Returns `false` if
@@ -303,11 +339,15 @@ enum Phase {
     Loading {
         profile_id: String,
         port: u16,
+        api_key: Arc<ApiKey>,
     },
     Ready {
         profile_id: String,
         port: u16,
         checks: SecurityChecks,
+        /// Kept for chat requests (stage 3); dropped (and zeroized) when the
+        /// phase ends. Never serialized.
+        api_key: Arc<ApiKey>,
     },
     Stopping,
     Failed(Failure),
@@ -325,6 +365,8 @@ struct Owned {
 type CapsCache = Arc<Mutex<Option<(Fingerprint, Capabilities)>>>;
 
 struct Actor {
+    /// See [`Supervisor::active_generation`].
+    active: watch::Sender<Option<u64>>,
     config: SupervisorConfig,
     emit: EmitFn,
     http: LocalHttp,
@@ -391,7 +433,9 @@ impl Actor {
                 port: *port,
                 pid: None,
             },
-            Phase::Loading { profile_id, port } => RuntimeState::Starting {
+            Phase::Loading {
+                profile_id, port, ..
+            } => RuntimeState::Starting {
                 phase: StartPhase::Loading,
                 profile_id: profile_id.clone(),
                 port: *port,
@@ -401,6 +445,7 @@ impl Actor {
                 profile_id,
                 port,
                 checks,
+                ..
             } => RuntimeState::Ready {
                 profile_id: profile_id.clone(),
                 port: *port,
@@ -429,7 +474,38 @@ impl Actor {
 
     fn publish(&mut self) {
         self.seq += 1;
+        let active = self.endpoint().map(|e| e.generation);
+        self.active.send_if_modified(|current| {
+            let changed = *current != active;
+            *current = active;
+            changed
+        });
         (self.emit)(self.snapshot());
+    }
+
+    fn endpoint(&self) -> Option<Endpoint> {
+        match &self.phase {
+            Phase::Ready {
+                profile_id,
+                port,
+                checks,
+                api_key,
+            } => Some(Endpoint {
+                generation: self.generation,
+                port: *port,
+                api_key: Some(Arc::clone(api_key)),
+                profile_id: Some(profile_id.clone()),
+                ctx_size: checks.ctx_size,
+            }),
+            Phase::External { port, .. } => Some(Endpoint {
+                generation: self.generation,
+                port: *port,
+                api_key: None,
+                profile_id: None,
+                ctx_size: None,
+            }),
+            _ => None,
+        }
     }
 
     fn abort_task(&mut self) {
@@ -466,6 +542,9 @@ impl Actor {
             }
             Command::Snapshot(reply) => {
                 let _ = reply.send(self.snapshot());
+            }
+            Command::Endpoint(reply) => {
+                let _ = reply.send(self.endpoint());
             }
         }
     }
@@ -602,7 +681,12 @@ impl Actor {
                 if generation != self.generation {
                     return;
                 }
-                let Phase::Loading { profile_id, port } = &self.phase else {
+                let Phase::Loading {
+                    profile_id,
+                    port,
+                    api_key,
+                } = &self.phase
+                else {
                     return;
                 };
                 self.phase = match result {
@@ -610,6 +694,7 @@ impl Actor {
                         profile_id: profile_id.clone(),
                         port: *port,
                         checks,
+                        api_key: Arc::clone(api_key),
                     },
                     Err(failure) => {
                         if let Some(owned) = &self.owned {
@@ -724,7 +809,11 @@ impl Actor {
         };
         let pid = handle.pid();
         self.owned = Some(Owned { generation, handle });
-        self.phase = Phase::Loading { profile_id, port };
+        self.phase = Phase::Loading {
+            profile_id,
+            port,
+            api_key: Arc::clone(&prepared.api_key),
+        };
         let events = self.events.clone();
         let http = self.http.clone();
         let config = self.config.clone();
@@ -787,7 +876,7 @@ fn fingerprint(install: &Install) -> Option<Fingerprint> {
 
 struct Prepared {
     spec: LaunchSpec,
-    api_key: ApiKey,
+    api_key: Arc<ApiKey>,
     logs_dir: Option<PathBuf>,
 }
 
@@ -935,7 +1024,7 @@ async fn prepare(
         build,
         result: Ok(Box::new(Prepared {
             spec,
-            api_key,
+            api_key: Arc::new(api_key),
             logs_dir: request.logs_dir,
         })),
     }

@@ -1,0 +1,179 @@
+status=200
+expected_prompt_tokens=82
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],"created":1797439318,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"The"}}],"created":1797439318,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" user"}}],"created":1797439318,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" is"}}],"created":1797439319,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" asking"}}],"created":1797439320,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" about"}}],"created":1797439320,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" the"}}],"created":1797439321,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" capital"}}],"created":1797439322,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" of"}}],"created":1797439323,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" Italy"}}],"created":1797439323,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":","}}],"created":1797439324,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" following"}}],"created":1797439325,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" the"}}],"created":1797439326,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" previous"}}],"created":1797439326,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" question"}}],"created":1797439327,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" about"}}],"created":1797439328,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" France"}}],"created":1797439329,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"."}}],"created":1797439330,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" They"}}],"created":1797439330,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" previously"}}],"created":1797439331,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" specified"}}],"created":1797439332,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" \""}}],"created":1797439332,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"one"}}],"created":1797439332,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" word"}}],"created":1797439332,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"\""}}],"created":1797439333,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" for"}}],"created":1797439333,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" the"}}],"created":1797439333,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" France"}}],"created":1797439334,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" answer"}}],"created":1797439334,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":","}}],"created":1797439334,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" and"}}],"created":1797439334,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" now"}}],"created":1797439335,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" they"}}],"created":1797439335,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"'re"}}],"created":1797439335,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" asking"}}],"created":1797439335,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" \""}}],"created":1797439336,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"And"}}],"created":1797439336,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" Italy"}}],"created":1797439336,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"?\""}}],"created":1797439336,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" -"}}],"created":1797439337,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" which"}}],"created":1797439337,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" implies"}}],"created":1797439337,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" they"}}],"created":1797439338,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" want"}}],"created":1797439338,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" the"}}],"created":1797439338,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" same"}}],"created":1797439338,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" format"}}],"created":1797439339,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":":"}}],"created":1797439339,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" one"}}],"created":1797439339,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" word"}}],"created":1797439339,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"."}}],"created":1797439340,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"\n\n"}}],"created":1797439340,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"The"}}],"created":1797439340,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" capital"}}],"created":1797439340,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" of"}}],"created":1797439341,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" Italy"}}],"created":1797439341,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" is"}}],"created":1797439341,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" Rome"}}],"created":1797439342,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"."}}],"created":1797439342,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" In"}}],"created":1797439342,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" Russian"}}],"created":1797439342,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":","}}],"created":1797439343,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" that"}}],"created":1797439343,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"'s"}}],"created":1797439343,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" \""}}],"created":1797439343,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"Р"}}],"created":1797439344,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"им"}}],"created":1797439344,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"\"."}}],"created":1797439344,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"\n\n"}}],"created":1797439345,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"I"}}],"created":1797439345,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" should"}}],"created":1797439345,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" respond"}}],"created":1797439345,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" with"}}],"created":1797439346,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" one"}}],"created":1797439346,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" word"}}],"created":1797439346,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":","}}],"created":1797439346,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" consistent"}}],"created":1797439347,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" with"}}],"created":1797439347,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" the"}}],"created":1797439347,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" previous"}}],"created":1797439347,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" exchange"}}],"created":1797439348,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"."}}],"created":1797439348,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"\n"}}],"created":1797439348,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Р"}}],"created":1797439349,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"им"}}],"created":1797439349,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"."}}],"created":1797439350,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}],"created":1797439350,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[],"created":1797439350,"id":"chatcmpl-WNfhfduNmGJRfS9rvaIEXWo2VmNPDVhZ","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk","usage":{"completion_tokens":88,"prompt_tokens":82,"total_tokens":170,"prompt_tokens_details":{"cached_tokens":0}},"timings":{"cache_n":0,"prompt_n":82,"prompt_ms":25493.238,"prompt_per_token_ms":310.8931463414634,"prompt_per_second":3.2165392250290057,"predicted_n":88,"predicted_ms":31805.912,"predicted_per_token_ms":365.58519540229884,"predicted_per_second":2.7353405241138815}}
+
+data: [DONE]

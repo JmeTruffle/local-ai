@@ -1,0 +1,622 @@
+//! ChatService against an in-process fake llama-server that replays the SSE
+//! recorded from the owner's real Bonsai (`tests/fixtures/llama-chat`), with
+//! the real supervisor in external mode (managed mode and the kept key are
+//! covered by `tests/runtime_supervisor.rs`).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+use super::service::{ChatEvent, ChatService, EventSink};
+use super::store::{self, Exchange, Status};
+use crate::error::ErrorCode;
+use crate::runtime::supervisor::{Supervisor, SupervisorConfig};
+use crate::state::{AppState, StorageState};
+use crate::storage::Storage;
+use crate::updater::gate::MaintenanceGate;
+
+const HISTORY_SSE: &str = include_str!("../../tests/fixtures/llama-chat/stream-history.sse");
+const OVERFLOW: &str = include_str!("../../tests/fixtures/llama-chat/overflow.json");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// All recorded chunks at once.
+    Replay,
+    /// Recorded chunks with a delay before each one.
+    Slow(u64),
+    /// A few chunks, then the connection is closed without `[DONE]`.
+    Drop,
+    /// HTTP 400 `exceed_context_size_error` (recorded body).
+    Overflow,
+}
+
+struct Server {
+    port: u16,
+    mode: Arc<Mutex<Mode>>,
+    /// Bodies of chat completion requests.
+    requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// Requests whose client went away before the stream ended.
+    disconnects: Arc<Mutex<usize>>,
+}
+
+fn data_lines(sse: &str) -> Vec<String> {
+    sse.lines()
+        .filter(|l| l.starts_with("data: "))
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn serve() -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = Server {
+        port,
+        mode: Arc::new(Mutex::new(Mode::Replay)),
+        requests: Arc::default(),
+        disconnects: Arc::default(),
+    };
+    let (mode, requests, disconnects) = (
+        Arc::clone(&server.mode),
+        Arc::clone(&server.requests),
+        Arc::clone(&server.disconnects),
+    );
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mode = *mode.lock().expect("mode");
+            let requests = Arc::clone(&requests);
+            let disconnects = Arc::clone(&disconnects);
+            tokio::spawn(handle(stream, mode, requests, disconnects));
+        }
+    });
+    server
+}
+
+async fn handle(
+    stream: TcpStream,
+    mode: Mode,
+    requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    disconnects: Arc<Mutex<usize>>,
+) {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).await.is_err() {
+        return;
+    }
+    let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).await.is_err() || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0; length];
+    if reader.read_exact(&mut body).await.is_err() {
+        return;
+    }
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let mut stream = reader.into_inner();
+    let json = |status: &str, body: String| {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let reply = match path.as_str() {
+        "/health" => json("200 OK", r#"{"status":"ok"}"#.into()),
+        "/props" => json(
+            "200 OK",
+            r#"{"default_generation_settings":{"n_ctx":2048}}"#.into(),
+        ),
+        "/apply-template" => {
+            let prompt: String = body["messages"]
+                .as_array()
+                .map(|m| {
+                    m.iter()
+                        .map(|m| format!("<{}>{}", m["role"], m["content"]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json(
+                "200 OK",
+                serde_json::json!({ "prompt": prompt }).to_string(),
+            )
+        }
+        // One token per character: easy to check, never mistaken for real.
+        "/tokenize" => {
+            let count = body["content"].as_str().unwrap_or_default().chars().count();
+            json(
+                "200 OK",
+                serde_json::json!({ "tokens": vec![1; count] }).to_string(),
+            )
+        }
+        "/v1/chat/completions" => {
+            requests.lock().expect("requests").push(body);
+            if mode == Mode::Overflow {
+                json(
+                    "400 Bad Request",
+                    OVERFLOW.lines().nth(1).unwrap_or_default().into(),
+                )
+            } else {
+                stream_reply(&mut stream, mode, &disconnects).await;
+                return;
+            }
+        }
+        _ => json("404 Not Found", "{}".into()),
+    };
+    let _ = stream.write_all(reply.as_bytes()).await;
+}
+
+async fn stream_reply(stream: &mut TcpStream, mode: Mode, disconnects: &Mutex<usize>) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+    if stream.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    let lines = data_lines(HISTORY_SSE);
+    let limit = if mode == Mode::Drop { 20 } else { lines.len() };
+    for line in lines.iter().take(limit) {
+        if let Mode::Slow(ms) = mode {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        if stream
+            .write_all(format!("{line}\n\n").as_bytes())
+            .await
+            .is_err()
+            || stream.flush().await.is_err()
+        {
+            *disconnects.lock().expect("disconnects") += 1;
+            return;
+        }
+    }
+}
+
+struct Sink(mpsc::UnboundedSender<ChatEvent>);
+
+impl EventSink for Sink {
+    fn send(&self, event: ChatEvent) {
+        let _ = self.0.send(event);
+    }
+}
+
+struct Harness {
+    _dir: tempfile::TempDir,
+    server: Server,
+    supervisor: Supervisor,
+    gate: Arc<MaintenanceGate>,
+    state: Arc<AppState>,
+    chat: Arc<ChatService>,
+}
+
+async fn harness(connect: bool) -> Harness {
+    let dir = tempfile::tempdir().expect("temp");
+    let state = Arc::new(AppState {
+        paths: None,
+        storage: StorageState::Ready(Storage::open_in(dir.path()).expect("open")),
+    });
+    let server = serve().await;
+    let supervisor = Supervisor::spawn(
+        SupervisorConfig {
+            external_interval: Duration::from_millis(100),
+            ..SupervisorConfig::default()
+        },
+        Arc::new(|_| {}),
+    )
+    .expect("supervisor");
+    if connect {
+        supervisor
+            .connect_external(server.port)
+            .await
+            .expect("connect");
+    }
+    let gate = MaintenanceGate::new();
+    let chat = ChatService::new(
+        Arc::clone(&state),
+        Some(supervisor.clone()),
+        Arc::clone(&gate),
+        Arc::new(|_| {}),
+    )
+    .expect("service");
+    Harness {
+        _dir: dir,
+        server,
+        supervisor,
+        gate,
+        state,
+        chat,
+    }
+}
+
+impl Harness {
+    fn mode(&self, mode: Mode) {
+        *self.server.mode.lock().expect("mode") = mode;
+    }
+
+    async fn send(
+        &self,
+        conversation_id: Option<i64>,
+        text: &str,
+    ) -> Result<(u64, mpsc::UnboundedReceiver<ChatEvent>, store::Begun), crate::error::IpcError>
+    {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let started = self
+            .chat
+            .start(
+                Exchange::Send {
+                    conversation_id,
+                    text: text.into(),
+                },
+                Arc::new(Sink(tx)),
+            )
+            .await?;
+        Ok((started.request_id, rx, started.begun))
+    }
+
+    fn message(&self, id: i64) -> store::MessageView {
+        self.state
+            .storage()
+            .expect("storage")
+            .with_conn(|conn| Ok(store::message(conn, id)))
+            .expect("conn")
+            .expect("message")
+    }
+}
+
+/// All events until `Finished` (bounded wait).
+async fn collect(rx: &mut mpsc::UnboundedReceiver<ChatEvent>) -> Vec<ChatEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("event in time")
+            .expect("channel open");
+        let done = matches!(event, ChatEvent::Finished { .. });
+        events.push(event);
+        if done {
+            return events;
+        }
+    }
+}
+
+fn finished(events: &[ChatEvent]) -> (Option<store::MessageView>, Option<crate::error::IpcError>) {
+    match events.last() {
+        Some(ChatEvent::Finished { message, error, .. }) => {
+            (message.as_deref().cloned(), error.clone())
+        }
+        other => panic!("last event is not Finished: {other:?}"),
+    }
+}
+
+fn streamed_text(events: &[ChatEvent]) -> (String, String) {
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut last_seq = 0;
+    for event in events {
+        if let ChatEvent::Delta {
+            seq,
+            content: c,
+            reasoning: r,
+            ..
+        } = event
+        {
+            assert!(*seq > last_seq, "seq grows");
+            last_seq = *seq;
+            content.push_str(c.as_deref().unwrap_or_default());
+            reasoning.push_str(r.as_deref().unwrap_or_default());
+        }
+    }
+    (content, reasoning)
+}
+
+/// Content and reasoning of the recorded stream.
+fn recorded() -> (String, String) {
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    for line in data_lines(HISTORY_SSE) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line[6..]) else {
+            continue;
+        };
+        let delta = &value["choices"][0]["delta"];
+        content.push_str(delta["content"].as_str().unwrap_or_default());
+        reasoning.push_str(delta["reasoning_content"].as_str().unwrap_or_default());
+    }
+    (content, reasoning)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recorded_bonsai_stream_is_batched_stored_and_indexed() {
+    let h = harness(true).await;
+    let (request_id, mut rx, begun) = h.send(None, "А Италии?").await.expect("start");
+    let events = collect(&mut rx).await;
+    assert!(
+        matches!(&events[0], ChatEvent::Started { request_id: id, .. } if *id == request_id),
+        "Started comes first"
+    );
+    let (content, reasoning) = streamed_text(&events);
+    let (expected_content, expected_reasoning) = recorded();
+    assert_eq!(
+        (content.as_str(), reasoning.as_str()),
+        (expected_content.as_str(), expected_reasoning.as_str())
+    );
+    let chunks = data_lines(HISTORY_SSE).len();
+    let deltas = events
+        .iter()
+        .filter(|e| matches!(e, ChatEvent::Delta { .. }))
+        .count();
+    assert!(deltas * 4 < chunks, "{deltas} batches for {chunks} chunks");
+
+    let (message, error) = finished(&events);
+    assert!(error.is_none());
+    let message = message.expect("stored");
+    assert_eq!(message.status, Status::Complete);
+    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    assert_eq!(message.content, expected_content);
+    assert_eq!(
+        message.reasoning.as_deref(),
+        Some(expected_reasoning.as_str())
+    );
+    let usage = message.usage.clone().expect("usage");
+    assert_eq!((usage.prompt_tokens, usage.completion_tokens), (82, 88));
+    assert!(
+        message
+            .decode_tps
+            .is_some_and(|tps| (tps - 2.735).abs() < 0.01)
+    );
+    assert_eq!(message.ctx_size, Some(2048));
+    assert!(
+        message
+            .model_label
+            .as_deref()
+            .is_some_and(|l| l.contains("Внешний сервер"))
+    );
+    assert_eq!(h.message(begun.assistant_message.id), message);
+
+    // The request carried only role/content, without reasoning or options
+    // that would override the server's sampling settings.
+    let request = h.server.requests.lock().expect("requests")[0].clone();
+    assert_eq!(
+        request["messages"],
+        serde_json::json!([{ "role": "user", "content": "А Италии?" }])
+    );
+    assert_eq!(request["stream"], true);
+    assert_eq!(request["stream_options"]["include_usage"], true);
+    assert!(request.get("temperature").is_none());
+
+    // The slot is free again and the next message continues the branch.
+    assert!(h.chat.active().is_none());
+    let (_, mut rx, next) = h
+        .send(Some(begun.conversation.id), "Спасибо")
+        .await
+        .expect("second");
+    collect(&mut rx).await;
+    assert_eq!(next.user_message.expect("user").parent_id, Some(message.id));
+    let history = h.server.requests.lock().expect("requests")[1]["messages"].clone();
+    assert_eq!(history.as_array().map(Vec::len), Some(3));
+    assert_eq!(history[1]["content"], serde_json::json!(expected_content));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_before_the_first_token_stores_an_empty_cancelled_reply() {
+    let h = harness(true).await;
+    h.mode(Mode::Slow(500));
+    let (request_id, mut rx, begun) = h.send(None, "q").await.expect("start");
+    h.chat.cancel(request_id);
+    h.chat.cancel(request_id); // idempotent
+    let events = collect(&mut rx).await;
+    let (message, error) = finished(&events);
+    assert!(error.is_none());
+    let message = message.expect("stored");
+    assert_eq!(
+        (message.status, message.content.as_str()),
+        (Status::Cancelled, "")
+    );
+    assert!(
+        !message.in_context,
+        "an empty reply is not sent to the model"
+    );
+    assert_eq!(
+        h.message(begun.assistant_message.id).status,
+        Status::Cancelled
+    );
+    assert!(h.chat.active().is_none());
+    assert_eq!(h.gate.active_tasks(), 0, "the update gate is released");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_mid_stream_keeps_partial_text_closes_connection_and_blocks_branch_changes() {
+    let h = harness(true).await;
+    h.mode(Mode::Slow(30));
+    let (request_id, mut rx, begun) = h.send(None, "q").await.expect("start");
+    let conversation = begun.conversation.id;
+    // Wait for streamed text.
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+            Ok(Some(ChatEvent::Delta { .. })) => break,
+            Ok(Some(_)) => {}
+            other => panic!("no delta: {other:?}"),
+        }
+    }
+    // One generation at a time; its branch can't change, rename is fine.
+    let busy = h.send(None, "second").await.expect_err("busy");
+    assert_eq!(busy.code, ErrorCode::GenerationBusy);
+    assert_eq!(
+        h.chat.delete(conversation).await.expect_err("active").code,
+        ErrorCode::GenerationActive
+    );
+    assert_eq!(
+        h.chat
+            .select_version(begun.user_message.as_ref().expect("user").id)
+            .await
+            .expect_err("active")
+            .code,
+        ErrorCode::GenerationActive
+    );
+    h.chat
+        .rename(conversation, "Новое имя".into())
+        .await
+        .expect("rename allowed");
+    assert_eq!(
+        h.gate
+            .enter_maintenance()
+            .expect_err("generation holds the gate"),
+        crate::updater::gate::Refusal::ActiveTasks(1)
+    );
+
+    h.chat.cancel(request_id);
+    let events = collect(&mut rx).await;
+    let message = finished(&events).0.expect("stored");
+    assert_eq!(message.status, Status::Cancelled);
+    assert!(!message.content.is_empty() || message.reasoning.is_some());
+    // The server saw the client go away (it stops the slot on that).
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*h.server.disconnects.lock().expect("disconnects"), 1);
+    h.chat
+        .delete(conversation)
+        .await
+        .expect("delete after the end");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnecting_the_server_interrupts_the_stream_and_keeps_the_text() {
+    let h = harness(true).await;
+    h.mode(Mode::Slow(30));
+    let (_, mut rx, _) = h.send(None, "q").await.expect("start");
+    loop {
+        if let Ok(Some(ChatEvent::Delta { .. })) =
+            tokio::time::timeout(Duration::from_secs(10), rx.recv()).await
+        {
+            break;
+        }
+    }
+    h.supervisor.disconnect().await.expect("disconnect");
+    let events = collect(&mut rx).await;
+    let (message, error) = finished(&events);
+    assert_eq!(error.expect("error").code, ErrorCode::RuntimeStopped);
+    let message = message.expect("stored");
+    assert_eq!(message.status, Status::Interrupted);
+    assert_eq!(message.error_code.as_deref(), Some("RUNTIME_STOPPED"));
+    let not_ready = h.send(None, "again").await.expect_err("no server");
+    assert_eq!(not_ready.code, ErrorCode::RuntimeNotReady);
+    assert!(h.chat.active().is_none(), "a refused start frees the slot");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_connection_and_context_overflow_are_reported_and_stored() {
+    let h = harness(true).await;
+    h.mode(Mode::Drop);
+    let (_, mut rx, _) = h.send(None, "q").await.expect("start");
+    let (message, error) = finished(&collect(&mut rx).await);
+    assert_eq!(error.expect("error").code, ErrorCode::ConnectionLost);
+    let message = message.expect("stored");
+    assert_eq!(message.status, Status::Error);
+    assert!(!message.in_context);
+
+    h.mode(Mode::Overflow);
+    let (_, mut rx, _) = h.send(None, "q").await.expect("start");
+    let (message, error) = finished(&collect(&mut rx).await);
+    let error = error.expect("error");
+    assert_eq!(error.code, ErrorCode::ContextExceeded);
+    assert!(error.message.contains("4149") && error.message.contains("2048"));
+    assert_eq!(
+        message.expect("stored").error_code.as_deref(),
+        Some("CONTEXT_EXCEEDED")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_server_or_update_in_progress_refuses_before_anything_is_stored() {
+    let h = harness(false).await;
+    assert_eq!(
+        h.send(None, "q").await.expect_err("not ready").code,
+        ErrorCode::RuntimeNotReady
+    );
+    h.supervisor
+        .connect_external(h.server.port)
+        .await
+        .expect("connect");
+    let maintenance = h.gate.enter_maintenance().expect("maintenance");
+    assert_eq!(
+        h.send(None, "q").await.expect_err("update").code,
+        ErrorCode::UpdateInProgress
+    );
+    drop(maintenance);
+    assert_eq!(
+        h.send(None, "   ").await.expect_err("empty").code,
+        ErrorCode::InvalidArgument
+    );
+    let page = h.chat.list(None, 10).await.expect("list");
+    assert!(page.items.is_empty(), "nothing was stored");
+    let (_, mut rx, _) = h.send(None, "q").await.expect("works now");
+    collect(&mut rx).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_cancels_and_waits_for_the_final_write() {
+    let h = harness(true).await;
+    h.mode(Mode::Slow(200));
+    let (_, mut rx, begun) = h.send(None, "q").await.expect("start");
+    assert!(h.chat.shutdown(Duration::from_secs(3)).await);
+    assert_eq!(
+        h.message(begun.assistant_message.id).status,
+        Status::Cancelled
+    );
+    assert!(matches!(
+        collect(&mut rx).await.last(),
+        Some(ChatEvent::Finished { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_counts_come_from_the_server_and_follow_the_branch() {
+    let h = harness(true).await;
+    let empty = h.chat.context(None, "привет".into()).await.expect("ctx");
+    assert_eq!(
+        (empty.limit, empty.history, empty.draft),
+        (Some(2048), Some(0), Some(6))
+    );
+    let (_, mut rx, begun) = h.send(None, "q").await.expect("start");
+    collect(&mut rx).await;
+    let conversation = Some(begun.conversation.id);
+    let first = h
+        .chat
+        .context(conversation, String::new())
+        .await
+        .expect("ctx");
+    let (content, _) = recorded();
+    let template = format!(
+        "<\"user\">\"q\"<\"assistant\">{}",
+        serde_json::json!(content)
+    );
+    assert_eq!(first.history, Some(template.chars().count() as i64));
+    assert_eq!(first.draft, Some(0));
+    // A new version of the reply changes the branch and the count.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    h.mode(Mode::Overflow);
+    h.chat
+        .start(
+            Exchange::Regenerate {
+                assistant_message_id: begun.assistant_message.id,
+            },
+            Arc::new(Sink(tx)),
+        )
+        .await
+        .expect("regenerate");
+    collect(&mut rx).await;
+    let after = h
+        .chat
+        .context(conversation, String::new())
+        .await
+        .expect("ctx");
+    // The failed version is not in context: only the question remains.
+    assert_eq!(
+        after.history,
+        Some("<\"user\">\"q\"".chars().count() as i64)
+    );
+}

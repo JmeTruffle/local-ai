@@ -24,7 +24,8 @@
     }
   },
   "settings": {
-    "sidebarCollapsed": true
+    "sidebarCollapsed": true,
+    "lastConversationId": 7
   },
   "error": {
     "code": "INVALID_ARGUMENT",
