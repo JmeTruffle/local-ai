@@ -32,10 +32,10 @@
 - **Ревью workflow.** Готовый `release.yml` предоставляется владельцу на проверку **до** добавления production-секретов. Секреты добавляются только после его утверждения.
 
 ### Цепочка доверия Tauri CLI в `sign` (реализовано в `release.yml`)
-1. Только `package.json` и `package-lock.json` этого коммита (sparse checkout); код репозитория в `sign` не выполняется.
+1. Только `package.json`, `package-lock.json` и `scripts/release/check-cli-provenance.sh` этого коммита (sparse checkout); другой код репозитория в `sign` не выполняется.
 2. `npm ci --ignore-scripts`: npm сверяет каждый пакет с `integrity` (sha512) из lockfile; install-скрипты не запускаются. В lockfile: `@tauri-apps/cli` 2.13.1 и платформенный `@tauri-apps/cli-linux-x64-gnu` 2.13.1 (в нём нативный модуль, который и выполняет подпись).
 3. `npm audit signatures`: подписи реестра npm и подлинность attestation'ов всех установленных пакетов.
-4. Отдельная проверка происхождения: для `@tauri-apps/cli` и `@tauri-apps/cli-linux-x64-gnu` SLSA provenance должна указывать репозиторий `tauri-apps/tauri`, workflow `.github/workflows/publish-cli-js.yml` и GitHub-hosted runner (проверено вручную 2026-12-15 для 2.13.1: commit `e8a79864`).
+4. Отдельная проверка происхождения (`scripts/release/check-cli-provenance.sh`, тот же скрипт в CI): установленные версии совпадают с lockfile; для `@tauri-apps/cli` и `@tauri-apps/cli-linux-x64-gnu` SLSA provenance должна указывать репозиторий `tauri-apps/tauri`, workflow `.github/workflows/publish-cli-js.yml` и GitHub-hosted runner (проверено вручную 2026-12-15 для 2.13.1: commit `e8a79864`).
 5. Ключ и пароль передаются только переменными окружения шага «Sign».
 
 Ограничение: `npm audit signatures` в облачном окружении разработки не выполнялся (доступ к TUF-репозиторию sigstore закрыт сетевой политикой); он выполняется в самом workflow. Provenance проверена по данным реестра npm.
@@ -43,6 +43,11 @@
 ### Проверка механизма на тестовых ключах
 - Модульные тесты: подписи, сделанные `tauri signer sign --app-version` (CLI 2.13.1) тестовой парой, принимаются; изменённый пакет, чужой ключ, другая версия и подпись без версии отклоняются (`src-tauri/src/updater/signature.rs`). В Git только публичный ключ и подписи.
 - Windows CI (`windows-build.yml`): одноразовая пара ключей создаётся в запуске, установщик подписывается и проверяется `tools/verify-update`; после шага ключи удаляются.
+- Linux CI (`ci.yml`, job `release-dry-run`, на каждом PR с изменениями релизного кода): вся цепочка `release.yml` без секретов и без настоящего релиза:
+  - команды `sign`: `npm ci --ignore-scripts`, `npm audit signatures`, `check-cli-provenance.sh`;
+  - одноразовый ключ, подпись заглушки установщика с `--app-version`; `verify-update` принимает её и отклоняет другую версию, подпись другой версии и тестовый ключ из `tauri.conf.json`;
+  - `scripts/release/github.mjs draft` по настоящему HTTP против локального fake GitHub (`scripts/release/fake-github.mjs`, только для тестов);
+  - `verify-update check-release` разбирает получившийся релиз парсером приложения и отклоняет чужой API base, `latest.json` со ссылкой не на установщик и подменённый установщик.
 
 ## 2. Токен для получения обновлений на ПК
 1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
@@ -75,14 +80,17 @@
 
 | Job | Права | Секреты | Код репозитория | Что делает |
 | --- | --- | --- | --- | --- |
-| `build` | `contents: read`, `actions: read` | нет | выполняется | Проверка ref = `main`. Checkout точного SHA. Успешный CI для этого SHA. Проверка версий и отсутствия релиза. Quality gates. NSIS без ключа. SHA-256. Артефакт этого запуска (1 день). |
-| `sign` | `contents: read` | ключ и пароль **только в шаге подписи** | не выполняется | Скачивает установщик этого запуска и сверяет SHA-256. Tauri CLI строго по lockfile того же SHA (`npm ci --ignore-scripts`). `tauri signer sign --app-version X.Y.Z` → `.sig`. |
+| `build` | `contents: read`, `actions: read` | нет | выполняется | Проверка ref = `main`. Checkout точного SHA. Успешный CI для этого SHA. Проверка версий. `github.mjs guard`: тега и релиза версии нет, версия строго новее всех опубликованных (draft'ы этому токену не видны). Quality gates. NSIS без ключа. SHA-256. Артефакт этого запуска (1 день). |
+| `sign` | `contents: read` | ключ и пароль **только в шаге подписи** | только `check-cli-provenance.sh` | Скачивает установщик этого запуска и сверяет SHA-256. Tauri CLI строго по lockfile того же SHA (`npm ci --ignore-scripts`). `tauri signer sign --app-version X.Y.Z` → `.sig`. |
 | `verify` | `contents: read` | нет | только утилита проверки | Подпись публичным ключом из `tauri.conf.json` этого SHA, привязка версии, SHA-256, версия. |
-| `draft` | `contents: write` (**только здесь**) | нет | не выполняется (`gh api`, `jq`) | Повторно: релиза и тега версии нет. Draft с `tag_name: vX.Y.Z`, `target_commitish: <SHA>`. Загрузка установщика, `.sig`, `SHA256SUMS`, затем `latest.json` с API-URL установщика. |
+| `draft` | `contents: write` (**только здесь**) | нет | только `scripts/release/github.mjs` (Node без зависимостей, без `npm install`) | Повторно guard, теперь с видимостью draft'ов. Draft с `tag_name: vX.Y.Z`, `target_commitish: <SHA>`; в описании — заметки из CHANGELOG, commit SHA и SHA-256 установщика. Загрузка установщика, `.sig`, `SHA256SUMS`, `latest.json` с API-URL установщика. Повторное чтение draft: ровно эти 4 файла, все `uploaded`, размеры совпадают, `latest.json` указывает на установщик этого draft. |
+| `check-draft` | `contents: read` | нет | только утилита проверки | `verify-update check-release`: draft принимается парсером релиза приложения (`updater/github.rs`) так, как приложение увидит его после публикации; `latest.json` согласован с релизом; подпись из `latest.json` проверяет установщик. |
+
+Правила guard (`scripts/release/github.mjs`, тесты `github.test.mjs`): все страницы списков тегов и релизов (`per_page=100`); любой ответ GitHub кроме 2xx, сетевой сбой или неверный JSON — отказ (fail-closed), «нет» только если GitHub так ответил; тег проверяется точным совпадением; опубликованный релиз с тегом не вида `vX.Y.Z` — отказ; сравнение версий числовое (`0.10.0` > `0.9.9`).
 
 Публикация — **только владелец**:
 1. GitHub → Releases → draft `vX.Y.Z`.
-2. Проверить версию, changelog, commit SHA и SHA-256.
+2. Проверить версию, changelog, commit SHA и SHA-256 (они в описании draft и в итогах запуска).
 3. Нажать **Publish release**. Тег создаётся на зафиксированном SHA.
 
 До публикации клиенты релиз не видят (`releases/latest` не возвращает draft). Отказ от выпуска — удалить draft.
