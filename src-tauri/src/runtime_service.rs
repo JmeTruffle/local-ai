@@ -8,16 +8,16 @@ use serde::Serialize;
 
 use crate::error::{ErrorCode, IpcError};
 use crate::runtime::install::{self, InstallSummary};
-use crate::runtime::profile::ModelProfile;
+use crate::runtime::profile::{ModelProfile, ServerDirs};
 use crate::runtime::supervisor::StartRequest;
 use crate::state::AppState;
+use crate::storage::paths::StoragePaths;
 use crate::storage::settings::{
     self, ACTIVE_PROFILE_KEY, AUTOSTART_KEY, INSTALL_DIR_KEY, LOGS_DIR_KEY,
 };
 use crate::storage::{Storage, StorageError, profiles};
 
 const DEFAULT_PROFILE_ID: &str = "bonsai-8k";
-const DEFAULT_LOGS_DIR: &str = "logs";
 const WRITE_PROBE_FILE: &str = ".local-ai-write-test";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -54,10 +54,7 @@ fn storage(state: &AppState) -> Result<&Storage, IpcError> {
 }
 
 fn default_logs_dir(state: &AppState) -> Option<PathBuf> {
-    state
-        .data_dir
-        .as_ref()
-        .map(|dir| dir.join(DEFAULT_LOGS_DIR))
+    state.paths.as_ref().map(StoragePaths::logs)
 }
 
 pub fn load(state: &AppState) -> Result<RuntimeSettings, IpcError> {
@@ -180,12 +177,17 @@ pub fn start_request(
     acknowledge_warnings: bool,
 ) -> Result<StartRequest, IpcError> {
     let storage = storage(state)?;
-    let work_dir = state.data_dir.clone().ok_or_else(|| {
+    let paths = state.paths.as_ref().ok_or_else(|| {
         IpcError::new(
             ErrorCode::StorageUnavailable,
             "Папка данных приложения не определена",
         )
     })?;
+    let dirs = ServerDirs {
+        work: paths.root().to_path_buf(),
+        temp: paths.temp(),
+        gpu_cache: paths.gpu_cache(),
+    };
     let (install_dir, active, logs_dir) = storage
         .with_conn(|conn| {
             Ok((
@@ -217,7 +219,7 @@ pub fn start_request(
     Ok(StartRequest {
         install_root: PathBuf::from(install_root),
         profile,
-        work_dir,
+        dirs,
         logs_dir,
         acknowledge_warnings,
     })
@@ -250,7 +252,7 @@ mod tests {
 
     fn ready_state(dir: &Path) -> AppState {
         AppState {
-            data_dir: Some(dir.to_path_buf()),
+            paths: Some(StoragePaths::at_root(dir)),
             storage: StorageState::Ready(Storage::open_in(dir).expect("open")),
         }
     }

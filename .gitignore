@@ -20,3 +20,7 @@ src-tauri/gen/
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+
+# Standalone tools build output; signing keys never live in the repo
+tools/*/target/
+*.key

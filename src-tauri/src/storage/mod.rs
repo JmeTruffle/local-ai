@@ -1,6 +1,8 @@
 //! SQLite storage owned by the Rust core. The WebView never sees SQL.
 
+pub mod legacy;
 pub mod migrations;
+pub mod paths;
 pub mod profiles;
 pub mod settings;
 
@@ -10,15 +12,12 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
+use self::paths::StoragePaths;
+
 pub const DATABASE_FILE_NAME: &str = "local-ai.sqlite3";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("Не удалось создать папку данных {path}: {source}")]
-    CreateDir {
-        path: PathBuf,
-        source: std::io::Error,
-    },
     #[error("ошибка SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("Не выполнена миграция базы данных на версию схемы {version}: {source}")]
@@ -34,6 +33,13 @@ pub enum StorageError {
     InvalidStoredValue { key: &'static str, value: String },
     #[error("База данных заблокирована после предыдущего сбоя")]
     Poisoned,
+    #[error("База данных закрыта для установки обновления; перезапустите приложение")]
+    Closed,
+    #[error("Не удалось создать папку резервных копий {path}: {source}")]
+    BackupFolder {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("Не удалось создать резервную копию базы данных {path} перед миграцией: {source}")]
     Backup {
         path: PathBuf,
@@ -46,23 +52,33 @@ pub enum StorageError {
 pub struct Storage {
     path: PathBuf,
     schema_version: u32,
-    conn: Mutex<Connection>,
+    /// `None` once closed before an update is installed.
+    conn: Mutex<Option<Connection>>,
 }
 
 impl Storage {
-    /// Opens (or creates) the database in `data_dir` and applies migrations.
+    /// Test helper: creates `data_dir` and opens the database in it.
+    #[cfg(test)]
+    pub fn open_in(data_dir: &Path) -> Result<Self, StorageError> {
+        std::fs::create_dir_all(data_dir).expect("create data dir");
+        Self::open(
+            &data_dir.join(DATABASE_FILE_NAME),
+            &data_dir.join("backups"),
+        )
+    }
+
+    /// Opens the database at its `StoragePaths` location.
+    pub fn open_at(paths: &StoragePaths) -> Result<Self, StorageError> {
+        Self::open(&paths.database(), &paths.backups())
+    }
+
+    /// Opens (or creates) the database at `path` and applies migrations; a
+    /// copy taken before a schema migration goes to `backups`. The folder of
+    /// `path` must already exist (see `StoragePaths::prepare`).
     ///
     /// An unreadable, corrupted or newer-schema database is reported as an
     /// error and left untouched on disk: it is never deleted or recreated.
-    pub fn open_in(data_dir: &Path) -> Result<Self, StorageError> {
-        std::fs::create_dir_all(data_dir).map_err(|source| StorageError::CreateDir {
-            path: data_dir.to_path_buf(),
-            source,
-        })?;
-        Self::open(&data_dir.join(DATABASE_FILE_NAME))
-    }
-
-    pub fn open(path: &Path) -> Result<Self, StorageError> {
+    pub fn open(path: &Path, backups: &Path) -> Result<Self, StorageError> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // Reading the version first makes a non-database file fail before any write.
@@ -74,7 +90,7 @@ impl Storage {
             });
         }
         if (1..migrations::LATEST_VERSION).contains(&found) {
-            backup_before_migration(&conn, path, found)?;
+            backup_before_migration(&conn, backups, found)?;
         }
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
@@ -83,7 +99,7 @@ impl Storage {
         Ok(Self {
             path: path.to_path_buf(),
             schema_version,
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
         })
     }
 
@@ -102,30 +118,67 @@ impl Storage {
         f: impl FnOnce(&Connection) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        f(&conn)
+        f(conn.as_ref().ok_or(StorageError::Closed)?)
+    }
+
+    /// Writes the WAL back into the database file and closes the connection,
+    /// so the installer replaces program files while no database file is in
+    /// use. Later calls get [`StorageError::Closed`]; only a restart reopens.
+    /// If the connection refuses to close it is kept open and the error is
+    /// returned, so the caller can stay in a working state.
+    pub fn close(&self) -> Result<(), StorageError> {
+        let mut slot = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let Some(conn) = slot.take() else {
+            return Ok(());
+        };
+        let result = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(StorageError::from)
+            .and_then(|busy| {
+                if busy == 0 {
+                    Ok(())
+                } else {
+                    Err(StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("checkpoint was blocked".into()),
+                    )))
+                }
+            });
+        if let Err(error) = result {
+            *slot = Some(conn);
+            return Err(error);
+        }
+        conn.close().map_err(|(conn, error)| {
+            *slot = Some(conn);
+            StorageError::from(error)
+        })
     }
 }
 
 /// Writes a consistent copy of an existing database before it is migrated
-/// (`local-ai.sqlite3.v{N}.bak`, or with a timestamp if that name is taken).
+/// into `backups` (`local-ai.sqlite3.v{N}.bak`, or with a timestamp if that
+/// name is taken).
 /// If the copy cannot be made, the migration does not run and the original
 /// file is left as it was.
 fn backup_before_migration(
     conn: &Connection,
-    path: &Path,
+    backups: &Path,
     version: u32,
 ) -> Result<PathBuf, StorageError> {
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| DATABASE_FILE_NAME.to_owned());
-    let mut target = path.with_file_name(format!("{file_name}.v{version}.bak"));
+    std::fs::create_dir_all(backups).map_err(|source| StorageError::BackupFolder {
+        path: backups.to_path_buf(),
+        source,
+    })?;
+    let file_name = DATABASE_FILE_NAME;
+    let mut target = backups.join(format!("{file_name}.v{version}.bak"));
     if target.exists() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or_default();
-        target = path.with_file_name(format!("{file_name}.v{version}.{stamp}.bak"));
+        target = backups.join(format!("{file_name}.v{version}.{stamp}.bak"));
     }
     let target_text = target.to_string_lossy().into_owned();
     conn.execute("VACUUM INTO ?1", [&target_text])
@@ -184,7 +237,7 @@ mod tests {
                 .expect("bump");
         }
         let before = std::fs::read(&path).expect("read before");
-        let error = Storage::open(&path).expect_err("must fail");
+        let error = Storage::open(&path, &dir.path().join("backups")).expect_err("must fail");
         assert!(
             matches!(error, StorageError::NewerSchema { .. }),
             "{error:?}"
@@ -198,7 +251,7 @@ mod tests {
         let path = dir.path().join(DATABASE_FILE_NAME);
         let garbage = b"this is definitely not an sqlite database file".repeat(200);
         std::fs::write(&path, &garbage).expect("write garbage");
-        let error = Storage::open(&path).expect_err("must fail");
+        let error = Storage::open(&path, &dir.path().join("backups")).expect_err("must fail");
         assert!(matches!(error, StorageError::Sqlite(_)), "{error:?}");
         assert_eq!(std::fs::read(&path).expect("read after"), garbage);
         assert!(
@@ -225,12 +278,15 @@ mod tests {
         let dir = temp_dir();
         let path = dir.path().join(DATABASE_FILE_NAME);
         version_one_database(&path);
-        let storage = Storage::open(&path).expect("open");
+        let storage = Storage::open(&path, &dir.path().join("backups")).expect("open");
         assert_eq!(storage.schema_version(), migrations::LATEST_VERSION);
         let loaded = storage.with_conn(settings::load).expect("load");
         assert_eq!(loaded.theme, Theme::Light);
 
-        let backup = dir.path().join(format!("{DATABASE_FILE_NAME}.v1.bak"));
+        let backup = dir
+            .path()
+            .join("backups")
+            .join(format!("{DATABASE_FILE_NAME}.v1.bak"));
         let copy = Connection::open(&backup).expect("open backup");
         assert_eq!(migrations::current_version(&copy).expect("version"), 1);
         let theme: String = copy
@@ -246,11 +302,15 @@ mod tests {
         let dir = temp_dir();
         let path = dir.path().join(DATABASE_FILE_NAME);
         version_one_database(&path);
-        let first = dir.path().join(format!("{DATABASE_FILE_NAME}.v1.bak"));
+        let first = dir
+            .path()
+            .join("backups")
+            .join(format!("{DATABASE_FILE_NAME}.v1.bak"));
+        std::fs::create_dir_all(dir.path().join("backups")).expect("backups");
         std::fs::write(&first, b"older backup").expect("write");
-        Storage::open(&path).expect("open");
+        Storage::open(&path, &dir.path().join("backups")).expect("open");
         assert_eq!(std::fs::read(&first).expect("read"), b"older backup");
-        let backups = std::fs::read_dir(dir.path())
+        let backups = std::fs::read_dir(dir.path().join("backups"))
             .expect("dir")
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
@@ -265,10 +325,19 @@ mod tests {
         version_one_database(&path);
         let before = std::fs::read(&path).expect("read");
         let conn = Connection::open(&path).expect("open");
-        // The parent folder of the target does not exist, so VACUUM INTO fails.
-        let target = dir.path().join("missing").join(DATABASE_FILE_NAME);
-        let error = backup_before_migration(&conn, &target, 1).expect_err("must fail");
-        assert!(matches!(error, StorageError::Backup { .. }), "{error:?}");
+        // A file where the backups folder should be: the copy cannot be made.
+        let blocked = dir.path().join("backups");
+        std::fs::write(&blocked, b"file").expect("blocker");
+        let error = backup_before_migration(&conn, &blocked, 1).expect_err("must fail");
+        assert!(
+            matches!(error, StorageError::BackupFolder { .. }),
+            "{error:?}"
+        );
+        assert!(
+            !dir.path()
+                .join(format!("{DATABASE_FILE_NAME}.v1.bak"))
+                .exists()
+        );
         drop(conn);
         assert_eq!(std::fs::read(&path).expect("read"), before);
         assert_eq!(
@@ -299,5 +368,25 @@ mod tests {
             )
             .expect("columns");
         assert_eq!(columns, 1, "existing user table must stay as it was");
+    }
+
+    #[test]
+    fn close_checkpoints_and_refuses_further_use() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let storage = Storage::open_in(dir.path()).expect("open");
+        storage
+            .with_conn(|conn| settings::save_theme(conn, settings::Theme::Dark))
+            .expect("write");
+        storage.close().expect("close");
+        storage.close().expect("second close is a no-op");
+        assert!(matches!(
+            storage.with_conn(|_| Ok(())),
+            Err(StorageError::Closed)
+        ));
+        let wal = dir.path().join(format!("{DATABASE_FILE_NAME}-wal"));
+        assert!(!wal.exists() || std::fs::metadata(&wal).expect("wal").len() == 0);
+        let reopened = Storage::open_in(dir.path()).expect("reopen");
+        let theme = reopened.with_conn(settings::load).expect("load").theme;
+        assert_eq!(theme, settings::Theme::Dark);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "local-ai"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local AI desktop application"
 authors = ["JmeTruffle"]
 edition = "2024"
@@ -28,12 +28,27 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-dialog = "=2.9.0"
 tokio = { version = "1.54.2", features = ["process", "time", "sync", "io-util", "macros", "rt"] }
 process-wrap = { version = "=11.1.0", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags", "process-group"] }
-# No TLS, no system proxy: the client only talks to 127.0.0.1.
-reqwest = { version = "=0.13.5", default-features = false }
+# No system proxy. TLS (rustls with the ring provider and the Windows
+# certificate store via rustls-platform-verifier) is used only by the updater
+# client; the runtime client talks plain HTTP to 127.0.0.1.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+semver = "1.0.28"
+# Only restore_update/verify/install are used; networking is our own (ADR 0002).
+tauri-plugin-updater = { version = "=2.14.1", default-features = false }
+zeroize = "1.8"
+tempfile = "3"
+base64 = "0.23.1"
+minisign-verify = "=0.3.2"
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 listeners = "=0.6.1"
 nvml-wrapper = "=0.13.0"
 getrandom = "=0.4.4"
+
+[target.'cfg(windows)'.dependencies]
+# GitHub token for updates in Windows Credential Manager (ADR 0002).
+keyring-core = "=1.1.0"
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

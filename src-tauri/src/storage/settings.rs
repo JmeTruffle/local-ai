@@ -65,6 +65,9 @@ pub const INSTALL_DIR_KEY: &str = "runtime.install_dir";
 pub const ACTIVE_PROFILE_KEY: &str = "runtime.active_profile";
 pub const AUTOSTART_KEY: &str = "runtime.autostart";
 pub const LOGS_DIR_KEY: &str = "storage.logs_dir";
+pub const UPDATER_AUTO_CHECK_KEY: &str = "updater.auto_check";
+pub const UPDATER_AUTO_INSTALL_KEY: &str = "updater.auto_install";
+pub const UPDATER_LAST_CHECK_KEY: &str = "updater.last_check_at";
 
 pub fn get_value(conn: &Connection, key: &str) -> Result<Option<String>, StorageError> {
     Ok(conn
@@ -94,11 +97,17 @@ pub fn delete_value(conn: &Connection, key: &str) -> Result<(), StorageError> {
 
 /// Auto-start is off unless explicitly stored as "true".
 pub fn autostart(conn: &Connection) -> Result<bool, StorageError> {
-    match get_value(conn, AUTOSTART_KEY)?.as_deref() {
-        None | Some("false") => Ok(false),
+    get_flag(conn, AUTOSTART_KEY, false)
+}
+
+/// A boolean stored as "true"/"false"; `default` when absent.
+pub fn get_flag(conn: &Connection, key: &'static str, default: bool) -> Result<bool, StorageError> {
+    match get_value(conn, key)?.as_deref() {
+        None => Ok(default),
+        Some("false") => Ok(false),
         Some("true") => Ok(true),
         Some(other) => Err(StorageError::InvalidStoredValue {
-            key: AUTOSTART_KEY,
+            key,
             value: other.to_owned(),
         }),
     }

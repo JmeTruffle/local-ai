@@ -54,7 +54,7 @@ pub fn collect(app_version: &str, state: &AppState) -> AppInfo {
         app_version: app_version.to_owned(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        data_dir: state.data_dir.as_deref().map(display),
+        data_dir: state.paths.as_ref().map(|p| display(p.root())),
         sqlite_version: rusqlite::version(),
         storage,
     }

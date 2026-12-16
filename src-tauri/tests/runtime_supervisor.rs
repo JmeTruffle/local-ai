@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use local_ai_lib::runtime::ports;
 use local_ai_lib::runtime::preflight::IssueCode;
-use local_ai_lib::runtime::profile::ModelProfile;
+use local_ai_lib::runtime::profile::{ModelProfile, ServerDirs};
 use local_ai_lib::runtime::supervisor::{
     CommandError, FailureCode, RuntimeSnapshot, RuntimeState, StartPhase, StartRequest, Supervisor,
     SupervisorConfig,
@@ -99,7 +99,11 @@ fn request(fx: &Fixture) -> StartRequest {
             cache_ram_mib: 0,
             port: fx.port,
         },
-        work_dir: fx.work_dir.clone(),
+        dirs: ServerDirs {
+            work: fx.work_dir.clone(),
+            temp: fx.work_dir.join("tmp"),
+            gpu_cache: fx.work_dir.join("cache").join("cuda"),
+        },
         logs_dir: Some(fx.logs_dir.clone()),
         // CI machines differ in free memory; warnings are covered by unit tests.
         acknowledge_warnings: true,

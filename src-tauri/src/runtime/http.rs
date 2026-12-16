@@ -42,6 +42,7 @@ pub enum Health {
 
 impl LocalHttp {
     pub fn new() -> Result<Self, reqwest::Error> {
+        crate::tls::install_crypto_provider();
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

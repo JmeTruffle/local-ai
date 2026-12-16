@@ -6,22 +6,33 @@ mod runtime_service;
 mod settings_service;
 mod state;
 mod storage;
+mod tls;
+mod updater;
 mod window_theme;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{Emitter, Manager, RunEvent};
+use std::path::PathBuf;
+
+use tauri::{Emitter, Manager, RunEvent, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::commands::SupervisorState;
+use crate::commands::updater::{AppUpdater, UpdaterState};
 use crate::runtime::supervisor::{EmitFn, Supervisor, SupervisorConfig};
 use crate::state::{AppState, StorageState};
-use crate::storage::{DATABASE_FILE_NAME, Storage};
+use crate::storage::Storage;
+use crate::storage::legacy;
+use crate::storage::paths::{PathsError, StoragePaths};
+use crate::updater::gate::MaintenanceGate;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
 /// Event carrying every runtime state change to the main window.
 const RUNTIME_EVENT: &str = "runtime-state";
+/// Event carrying every update status change to the main window.
+const UPDATE_EVENT: &str = "update-state";
 /// Upper bound for stopping the owned runtime when the app exits; the
 /// supervisor itself waits up to 10 s for confirmed termination.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -37,34 +48,63 @@ fn init_tracing() {
         .try_init();
 }
 
-fn open_state(data_dir: Result<std::path::PathBuf, tauri::Error>) -> AppState {
-    let data_dir = match data_dir {
-        Ok(dir) => dir,
-        Err(error) => {
-            tracing::error!(%error, "cannot resolve application data directory");
-            return AppState {
-                data_dir: None,
-                storage: StorageState::Unavailable {
-                    database_path: None,
-                    reason: format!("Не удалось определить папку данных приложения: {error}"),
-                },
-            };
-        }
+/// Resolves the data folder next to the executable, takes over data from the
+/// AppData folder used up to v0.2.0 once, and opens the database. An error in
+/// the data folder itself is returned: the app must not run without it.
+fn open_state(legacy_dir: Option<PathBuf>) -> Result<AppState, PathsError> {
+    let paths = StoragePaths::beside_executable()?;
+    paths.prepare()?;
+    let migrated = match legacy_dir {
+        Some(legacy) => legacy::migrate(&legacy, &paths),
+        None => Ok(legacy::Outcome::NotNeeded),
     };
-    let storage = match Storage::open_in(&data_dir) {
+    let storage = match migrated
+        .map_err(|e| e.to_string())
+        .and_then(|_| Storage::open_at(&paths).map_err(|e| e.to_string()))
+    {
         Ok(storage) => StorageState::Ready(storage),
-        Err(error) => {
-            tracing::error!(%error, "storage is unavailable");
+        Err(reason) => {
+            tracing::error!(%reason, "storage is unavailable");
             StorageState::Unavailable {
-                database_path: Some(data_dir.join(DATABASE_FILE_NAME)),
-                reason: error.to_string(),
+                database_path: Some(paths.database()),
+                reason,
             }
         }
     };
-    AppState {
-        data_dir: Some(data_dir),
+    Ok(AppState {
+        paths: Some(paths),
         storage,
-    }
+    })
+}
+
+/// The main window is created here rather than from the config so that its
+/// WebView2 profile lives in our data folder instead of %LOCALAPPDATA%.
+fn create_main_window(app: &tauri::App, paths: &StoragePaths) -> tauri::Result<WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW)
+        .ok_or_else(|| tauri::Error::WindowNotFound)?;
+    WebviewWindowBuilder::from_config(app.handle(), config)?
+        .data_directory(paths.webview())
+        .build()
+}
+
+/// Without a usable data folder nothing can start; the reason is shown in a
+/// native dialog and the app exits instead of falling back to AppData.
+fn fail_startup(app: &tauri::App, reason: String) {
+    tracing::error!(%reason, "data folder is unavailable");
+    let handle = app.handle().clone();
+    app.dialog()
+        .message(reason)
+        .title("Local AI не может запуститься")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| {
+            EXIT_ALLOWED.store(true, Ordering::SeqCst);
+            handle.exit(1);
+        });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -82,16 +122,26 @@ pub fn run() {
         }))
         // Used from Rust only; no dialog permission is granted to the WebView.
         .plugin(tauri_plugin_dialog::init())
+        // Used from Rust only (restore_update/install); the WebView gets no
+        // updater permission and networking is ours (ADR 0002).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Opening a small SQLite file at startup is fast; command-time IO runs off the UI thread.
-            let state = open_state(app.path().app_data_dir());
+            // The old AppData folder is only a migration source (see storage::legacy).
+            let state = match open_state(app.path().app_data_dir().ok()) {
+                Ok(state) => state,
+                Err(error) => {
+                    fail_startup(app, error.to_string());
+                    return Ok(());
+                }
+            };
+            let Some(paths) = state.paths.as_ref() else {
+                return Ok(());
+            };
+            let window = create_main_window(app, paths)?;
             if let Some(storage) = state.storage() {
                 match storage.with_conn(storage::settings::load) {
-                    Ok(settings) => {
-                        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                            window_theme::apply(&window, settings.theme);
-                        }
-                    }
+                    Ok(settings) => window_theme::apply(&window, settings.theme),
                     Err(error) => tracing::warn!(%error, "cannot read stored theme"),
                 }
             }
@@ -102,18 +152,30 @@ pub fn run() {
                 }
             });
             let supervisor = Supervisor::spawn(SupervisorConfig::default(), emit);
+            let gate = MaintenanceGate::new();
+            let state = Arc::new(state);
             if let (Ok(supervisor), Some(request)) =
                 (&supervisor, runtime_service::autostart_request(&state))
             {
                 let supervisor = supervisor.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = supervisor.start(request).await {
-                        tracing::warn!(%error, "auto-start was not performed");
+                // Taken now, so an update cannot be installed while the model starts.
+                match gate.begin_task() {
+                    Ok(pass) => {
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = supervisor.start(request).await {
+                                tracing::warn!(%error, "auto-start was not performed");
+                            }
+                            drop(pass);
+                        });
                     }
-                });
+                    Err(error) => tracing::warn!(error = %error.message, "auto-start skipped"),
+                }
             }
+            let updater = start_updater(app, &state, &gate, supervisor.as_ref().ok().cloned());
+            app.manage(UpdaterState(updater));
+            app.manage(gate);
             app.manage(SupervisorState(supervisor));
-            app.manage(Arc::new(state));
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -130,7 +192,17 @@ pub fn run() {
             commands::runtime_stop,
             commands::runtime_connect_external,
             commands::runtime_disconnect,
-            commands::runtime_log_tail
+            commands::runtime_log_tail,
+            commands::updater::updater_status,
+            commands::updater::updater_check,
+            commands::updater::updater_download,
+            commands::updater::updater_cancel_download,
+            commands::updater::updater_install,
+            commands::updater::updater_set_auto_check,
+            commands::updater::updater_set_auto_install,
+            commands::updater::updater_set_token,
+            commands::updater::updater_clear_token,
+            commands::updater::app_restart
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -145,6 +217,63 @@ pub fn run() {
             on_exit_requested(handle, &api);
         }
     });
+}
+
+/// Creates the update service (ADR 0002) and its schedule. Without a public
+/// key in the configuration updates stay off; the app works as before.
+fn start_updater(
+    app: &tauri::App,
+    state: &Arc<AppState>,
+    gate: &Arc<MaintenanceGate>,
+    supervisor: Option<Supervisor>,
+) -> Result<Arc<AppUpdater>, String> {
+    use crate::updater::http::Policy;
+    use crate::updater::install::{PluginInstaller, remove_installer_leftovers};
+    use crate::updater::service::{ServiceConfig, UpdateService};
+    use crate::updater::token::CredentialManager;
+
+    let handle = app.handle().clone();
+    let package = handle.package_info();
+    remove_installer_leftovers(&std::env::temp_dir(), &package.name);
+    let current_version = semver::Version::parse(&package.version.to_string())
+        .map_err(|e| format!("Версия приложения не распознана: {e}"))?;
+    let pubkey = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("pubkey"))
+        .and_then(|key| key.as_str())
+        .filter(|key| !key.trim().is_empty())
+        .ok_or("В сборке нет открытого ключа обновлений")?
+        .to_owned();
+    let tokens = CredentialManager::open().map_err(|e| e.message)?;
+    let emit_handle = handle.clone();
+    let service = UpdateService::new(
+        ServiceConfig {
+            current_version,
+            pubkey,
+            policy: Policy::github(),
+            stop_timeout: SHUTDOWN_TIMEOUT,
+        },
+        Arc::new(tokens),
+        Arc::clone(gate),
+        supervisor,
+        PluginInstaller::new(handle),
+        Arc::clone(state),
+        Arc::new(move |status| {
+            if let Err(error) = emit_handle.emit_to(MAIN_WINDOW, UPDATE_EVENT, status) {
+                tracing::warn!(%error, "cannot deliver update state event");
+            }
+        }),
+    )
+    .map_err(|e| e.message)?;
+    let loader = Arc::clone(&service);
+    tauri::async_runtime::spawn(async move {
+        loader.load().await;
+        loader.spawn_schedule();
+    });
+    Ok(service)
 }
 
 /// Delays exit until the owned runtime is stopped (bounded). If the app is

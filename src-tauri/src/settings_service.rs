@@ -48,7 +48,7 @@ mod tests {
 
     fn ready_state(dir: &std::path::Path) -> AppState {
         AppState {
-            data_dir: Some(dir.to_path_buf()),
+            paths: Some(crate::storage::paths::StoragePaths::at_root(dir)),
             storage: StorageState::Ready(Storage::open_in(dir).expect("open")),
         }
     }
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn unavailable_storage_is_reported_with_its_own_code() {
         let state = AppState {
-            data_dir: None,
+            paths: None,
             storage: StorageState::Unavailable {
                 database_path: None,
                 reason: "test".into(),

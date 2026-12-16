@@ -1,7 +1,7 @@
 //! Model profiles and the exact, allowlisted `llama-server` command line.
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 
@@ -61,8 +61,6 @@ const INHERITED_ENV: &[&str] = &[
     "SystemRoot",
     "windir",
     "SystemDrive",
-    "TEMP",
-    "TMP",
     "USERPROFILE",
     "LOCALAPPDATA",
     "APPDATA",
@@ -71,7 +69,26 @@ const INHERITED_ENV: &[&str] = &[
     "PROCESSOR_ARCHITECTURE",
 ];
 #[cfg(not(windows))]
-const INHERITED_ENV: &[&str] = &["HOME", "TMPDIR", "LANG"];
+const INHERITED_ENV: &[&str] = &["HOME", "LANG"];
+
+/// Temporary-folder variables pointed at the application's own `tmp`
+/// folder, so the server's temporary files stay inside the data folder.
+#[cfg(windows)]
+const TEMP_ENV: &[&str] = &["TEMP", "TMP"];
+#[cfg(not(windows))]
+const TEMP_ENV: &[&str] = &["TMPDIR"];
+/// NVIDIA's documented variable for the CUDA JIT cache (by default in the
+/// user profile, `%APPDATA%\NVIDIA\ComputeCache`).
+const CUDA_CACHE_ENV: &str = "CUDA_CACHE_PATH";
+
+/// Folders the managed server may write to, all inside the data folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerDirs {
+    /// Working directory.
+    pub work: PathBuf,
+    pub temp: PathBuf,
+    pub gpu_cache: PathBuf,
+}
 
 pub const API_KEY_ENV: &str = "LLAMA_API_KEY";
 
@@ -107,17 +124,27 @@ pub struct LaunchSpec {
     pub model: PathBuf,
 }
 
-/// Minimal environment for the install: inherited allowlist plus a `PATH`
-/// that starts with the install's CUDA folder (as the official script does).
+/// Minimal environment for the install: inherited allowlist, temporary and
+/// CUDA cache folders inside the data folder, and a `PATH` that starts with
+/// the install's CUDA folder (as the official script does).
 pub fn base_command(
     install: &Install,
-    cwd: &Path,
+    dirs: &ServerDirs,
     lookup: impl Fn(&str) -> Option<OsString>,
 ) -> ProbeCommand {
     let mut env: Vec<(OsString, OsString)> = INHERITED_ENV
         .iter()
         .filter_map(|name| lookup(name).map(|value| (OsString::from(name), value)))
         .collect();
+    env.extend(
+        TEMP_ENV
+            .iter()
+            .map(|name| (OsString::from(name), dirs.temp.clone().into_os_string())),
+    );
+    env.push((
+        OsString::from(CUDA_CACHE_ENV),
+        dirs.gpu_cache.clone().into_os_string(),
+    ));
     let mut path = vec![install.cuda_dir.clone()];
     #[cfg(windows)]
     if let Some(system_root) = lookup("SystemRoot") {
@@ -132,7 +159,7 @@ pub fn base_command(
     }
     ProbeCommand {
         env,
-        cwd: cwd.to_path_buf(),
+        cwd: dirs.work.clone(),
     }
 }
 
@@ -220,6 +247,14 @@ mod tests {
         (dir, install)
     }
 
+    fn test_dirs() -> ServerDirs {
+        ServerDirs {
+            work: PathBuf::from("data"),
+            temp: PathBuf::from("data").join("tmp"),
+            gpu_cache: PathBuf::from("data").join("cache").join("cuda"),
+        }
+    }
+
     fn hostile_env(name: &str) -> Option<OsString> {
         match name {
             "LLAMA_ARG_PORT" | "LLAMA_ARG_HOST" | "CUDA_VISIBLE_DEVICES" => Some("9".into()),
@@ -249,7 +284,7 @@ mod tests {
             &install,
             &profile(),
             &key,
-            base_command(&install, Path::new("."), hostile_env),
+            base_command(&install, &test_dirs(), hostile_env),
         );
         let args = args_text(&spec);
         assert_eq!(value_after(&args, "--host").as_deref(), Some("127.0.0.1"));
@@ -280,7 +315,7 @@ mod tests {
             &install,
             &profile(),
             &key,
-            base_command(&install, Path::new("."), hostile_env),
+            base_command(&install, &test_dirs(), hostile_env),
         );
         assert!(!args_text(&spec).iter().any(|a| a.contains(key.expose())));
         assert!(!args_text(&spec).contains(&"--api-key".to_owned()));
@@ -301,7 +336,7 @@ mod tests {
     #[test]
     fn environment_is_allowlisted() {
         let (_dir, install) = fixture_install();
-        let base = base_command(&install, Path::new("."), hostile_env);
+        let base = base_command(&install, &test_dirs(), hostile_env);
         let names: Vec<String> = base
             .env
             .iter()
@@ -310,14 +345,31 @@ mod tests {
         assert!(
             !names
                 .iter()
-                .any(|n| n.starts_with("LLAMA_ARG") || n.starts_with("CUDA_"))
+                .any(|n| n.starts_with("LLAMA_ARG")
+                    || (n.starts_with("CUDA_") && n != CUDA_CACHE_ENV))
         );
         for name in &names {
             assert!(
-                name == "PATH" || INHERITED_ENV.contains(&name.as_str()),
+                name == "PATH"
+                    || name == CUDA_CACHE_ENV
+                    || TEMP_ENV.contains(&name.as_str())
+                    || INHERITED_ENV.contains(&name.as_str()),
                 "{name}"
             );
         }
+        let value = |key: &str| {
+            base.env
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| PathBuf::from(v))
+        };
+        // Temporary files and the CUDA cache stay in the data folder even
+        // though the parent environment points elsewhere.
+        for name in TEMP_ENV {
+            assert_eq!(value(name), Some(test_dirs().temp), "{name}");
+        }
+        assert_eq!(value(CUDA_CACHE_ENV), Some(test_dirs().gpu_cache));
+        assert_eq!(base.cwd, test_dirs().work);
         let path = base
             .env
             .iter()
@@ -336,7 +388,7 @@ mod tests {
             &install,
             &profile(),
             &key,
-            base_command(&install, Path::new("."), hostile_env),
+            base_command(&install, &test_dirs(), hostile_env),
         );
         let help = parse_help_flags(include_str!(
             "../../tests/fixtures/llama-server-help-b12368.txt"
