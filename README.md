@@ -15,7 +15,7 @@
 
 ## Где что выполняется
 - Разработка и проверки — в репозитории и облачном Linux-окружении.
-- Windows-проверки и установщик — GitHub Actions (`.github/workflows/windows-build.yml`), запуск вручную или меткой `windows-build` на PR.
+- CI (`docs/CI.md`): `ci.yml` — Linux на каждый PR; `windows-check.yml` — Rust на Windows при изменениях `src-tauri/`; `windows-build.yml` — установщик и сценарии обновления, вручную или меткой `windows-build` на PR.
 - ПК владельца — только запуск собранного установщика и диагностика. Устанавливать Rust, MSVC или Node.js на ПК не нужно.
 
 ## Требования для разработки

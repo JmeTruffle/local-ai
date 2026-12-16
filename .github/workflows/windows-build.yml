@@ -1,6 +1,8 @@
-# Full Windows x64 checks and the NSIS installer. Runs only on demand:
+# Full Windows Build: the build job of release.yml, the installer scenarios and a
+# rehearsal of the release chain. Before a release or on request only:
 # - manually (Actions → Windows build → Run workflow), or
 # - when the `windows-build` label is added to a PR (remove and re-add to rerun).
+# Everyday Rust checks on Windows are in windows-check.yml.
 # The installer is kept as a private workflow artifact for 7 days; it is not published anywhere.
 name: Windows build
 
@@ -24,13 +26,22 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # As in windows-check.yml, whose dependency cache this workflow restores.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  # Upgrade test: the published v0.2.1 installer, the version the owner has installed.
+  V021_SETUP: Local.AI_0.2.1_x64-setup.exe
+  V021_SHA256: 37e86eea21e80af4ea3ee55152cb167a8fc3d97363d23ab3a59d34f20514677b
 
 jobs:
   windows:
     name: Windows x64 (clippy, test, NSIS installer)
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'windows-build'
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
+    permissions:
+      # contents: read also lets the job download the published v0.2.1 installer.
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.hash.outputs.sha256 }}
@@ -40,15 +51,16 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Dependencies built by windows-check.yml on main; restored, never saved from here
+      # (release.yml itself uses no cache).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: cargo-windows-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
-          restore-keys: cargo-windows-
+          key: cargo-windows-nodebug-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -106,38 +118,6 @@ jobs:
           [ "$tag" = "v$VERSION" ] || { echo "::error::draft tag $tag, expected v$VERSION"; exit 1; }
           rm -rf "$dir"
           echo "release scripts got version $VERSION"
-      - name: Signing mechanism with a temporary test key (never stored)
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # A throwaway key pair made for this run only, as in docs/RELEASES.md: proves that
-          # `tauri signer sign --app-version` output passes the app's own signature check.
-          $version = node scripts/check-version.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'version check failed' }
-          $setup = (Get-Item "src-tauri/target/release/bundle/nsis/Local AI_${version}_x64-setup.exe").FullName
-          $keys = Join-Path $env:RUNNER_TEMP 'throwaway-signing'
-          New-Item -ItemType Directory -Force $keys | Out-Null
-          $password = [guid]::NewGuid().ToString()
-          npx tauri signer generate --ci -w "$keys\test.key" -p $password
-          if ($LASTEXITCODE -ne 0) { throw 'key generation failed' }
-          npx tauri signer sign -f "$keys\test.key" -p $password --app-version $version $setup
-          if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
-          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable
-          $conf.plugins.updater.pubkey = (Get-Content "$keys\test.key.pub" -Raw).Trim()
-          $conf | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 "$keys\conf.json"
-          cargo build --locked --release --manifest-path tools/verify-update/Cargo.toml
-          $tool = 'tools/verify-update/target/release/verify-update.exe'
-          & $tool "$keys\conf.json" $setup "$setup.sig" $version
-          if ($LASTEXITCODE -ne 0) { throw 'valid signature rejected' }
-          & $tool "$keys\conf.json" $setup "$setup.sig" '9.9.9'
-          if ($LASTEXITCODE -eq 0) { throw 'signature accepted for another version' }
-          & $tool src-tauri/tauri.conf.json $setup "$setup.sig" $version
-          if ($LASTEXITCODE -eq 0) { throw 'throwaway signature accepted by the production key' }
-          Remove-Item -Recurse -Force $keys, "$setup.sig"
-          Write-Output 'signing mechanism checks passed'
-          # The expected refusals above leave a non-zero $LASTEXITCODE behind.
-          exit 0
       - name: Installer keeps data next to the app (install, update, run, uninstall)
         shell: pwsh
         timeout-minutes: 10
@@ -182,123 +162,30 @@ jobs:
           Run "$dir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$dir")
           if (Test-Path "$dir\data") { throw 'data kept although deletion was requested' }
           Write-Output 'installer data checks passed'
-      # Real upgrade path of the owner: v0.2.0 installed in the default folder on C:
-      # with its data in %APPDATA%, then v0.2.1 installed into another drive.
-      - name: Check out v0.2.0 (last release with data in AppData)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ccd8bc11096709d91d6db4cf3ee0a5fd4bc18f8f
-          path: legacy
-          persist-credentials: false
-      - name: Build v0.2.0 installer for the upgrade test
-        working-directory: legacy
+      # The owner's upgrade path without building old releases again: v0.2.0 data in
+      # %APPDATA% (made from its migration files, scripts/ci/v020-appdata.py), the
+      # published v0.2.1 installer (fixed SHA-256) moves it to Z:, this build updates it.
+      # The second run checks this build's own migration of the v0.2.0 data.
+      - name: Published v0.2.1 installer (SHA-256 checked)
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npm ci
-          npx tauri build --bundles nsis -- --locked
-      - name: Upgrade from v0.2.0 on C to another drive keeps settings
+          set -euo pipefail
+          dir="$RUNNER_TEMP/v0.2.1"
+          gh release download v0.2.1 --repo "$GITHUB_REPOSITORY" --pattern "$V021_SETUP" --dir "$dir"
+          echo "$V021_SHA256  $dir/$V021_SETUP" | sha256sum -c -
+      - name: Upgrade v0.2.0 data -> v0.2.1 on Z -> this build (/P /UPDATE)
         shell: pwsh
-        timeout-minutes: 15
-        env:
-          # Settings hold Cyrillic paths; the runner console defaults to cp1252.
-          PYTHONUTF8: "1"
+        timeout-minutes: 10
         run: |
-          $ErrorActionPreference = 'Stop'
-          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          $bundle = 'src-tauri/target/release/bundle/nsis'
-          $old = (Get-Item "$bundle/Local AI_0.2.0_x64-setup.exe").FullName
-          $new = (Get-ChildItem "$bundle/*-setup.exe" | Where-Object Name -NotLike '*_0.2.0_*' | Select-Object -First 1).FullName
-          $legacy = Join-Path $env:APPDATA 'com.jmetruffle.localai'
-          $oldDir = Join-Path $env:LOCALAPPDATA 'Local AI'
-          $zRoot = Join-Path $env:RUNNER_TEMP 'z-drive'
-          $externalLogs = Join-Path $env:RUNNER_TEMP 'Журналы сервера'
-          $bonsai = 'Y:\Bonsai стенд'
-          New-Item -ItemType Directory -Force $zRoot, $externalLogs | Out-Null
-          subst Z: $zRoot
-          $newDir = 'Z:\LocalAI\App'
-          function Run($file, [string[]]$arguments) {
-            $p = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "$file $arguments exited with $($p.ExitCode)" }
-          }
-          function AppExe($dir) { Get-ChildItem $dir -Filter *.exe -ErrorAction SilentlyContinue | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1 }
-          function StartAndStop($exe, $waitFor) {
-            $app = Start-Process -FilePath $exe -PassThru
-            $deadline = (Get-Date).AddSeconds(60)
-            while ((Get-Date) -lt $deadline -and -not (Test-Path $waitFor)) { Start-Sleep 1 }
-            Start-Sleep 3
-            Stop-Process -Id $app.Id -Force
-            Wait-Process -Id $app.Id -ErrorAction SilentlyContinue
-            # WebView2 helpers outlive a killed host for a moment; nothing else on the runner uses WebView2.
-            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
-            Start-Sleep 2
-            if (-not (Test-Path $waitFor)) { throw "missing $waitFor" }
-          }
-          function Snapshot($dir) {
-            if (-not (Test-Path $dir)) { return @() }
-            Get-ChildItem $dir -Recurse -File | ForEach-Object { "$($_.FullName.Substring($dir.Length))|$((Get-FileHash $_.FullName).Hash)" } | Sort-Object
-          }
-          function Setting($db, $key) {
-            python -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('select value from settings where key=?',(sys.argv[2],)).fetchone(); print(r[0] if r else '')" $db $key
-          }
-
-          # 1. v0.2.0 in its default folder on C:, with settings chosen by the user.
-          Run $old @('/S')
-          StartAndStop (AppExe $oldDir).FullName "$legacy\local-ai.sqlite3"
-          python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)',[('theme','dark'),('runtime.install_dir',sys.argv[2]),('storage.logs_dir',sys.argv[3])]); c.commit()" "$legacy\local-ai.sqlite3" $bonsai $externalLogs
-          New-Item -ItemType Directory -Force "$legacy\logs" | Out-Null
-          Set-Content "$legacy\logs\llama-server.log" 'old server log'
-          $legacyBefore = Snapshot $legacy
-
-          # 2. What the owner does: uninstall the old version first (data kept), install v0.2.1 on Z:.
-          Run "$oldDir\uninstall.exe" @('/S', "_?=$oldDir")
-          if (AppExe $oldDir) { throw 'v0.2.0 program files still on C:' }
-          $started = Get-Date
-          Run $new @('/S', "/D=$newDir")
-          StartAndStop (AppExe $newDir).FullName "$newDir\data\webview\EBWebView"
-
-          # 3. Settings and user-chosen folders arrived; the old copy is unchanged.
-          $db = "$newDir\data\local-ai.sqlite3"
-          if ((Setting $db 'theme') -ne 'dark') { throw 'theme not migrated' }
-          if ((Setting $db 'runtime.install_dir') -ne $bonsai) { throw 'Bonsai folder not kept' }
-          if ((Setting $db 'storage.logs_dir') -ne $externalLogs) { throw 'chosen logs folder not kept' }
-          if ((Get-Content "$newDir\data\logs\appdata-v0.2.0\llama-server.log") -ne 'old server log') { throw 'old logs not copied' }
-          $legacyAfter = Snapshot $legacy | Where-Object { $_ -notlike '\local-ai-data-moved.txt|*' }
-          if (Compare-Object $legacyBefore $legacyAfter) { throw 'old AppData data changed' }
-          if (-not (Test-Path "$legacy\local-ai-data-moved.txt")) { throw 'old folder not marked as moved' }
-
-          # 4. Nothing else of ours written outside Z:\LocalAI\App after the install.
-          $outside = foreach ($root in $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData) {
-            Get-ChildItem $root -Recurse -Force -ErrorAction SilentlyContinue |
-              Where-Object { $_.LastWriteTime -gt $started -and $_.FullName -match 'localai|Local AI' } |
-              # Documented exceptions (ADR 0002, section 6): Start menu shortcut, the moved-marker in the old folder.
-              Where-Object { $_.FullName -notlike '*\Start Menu\*' -and $_.FullName -ne "$legacy\local-ai-data-moved.txt" -and $_.FullName -ne $legacy }
-          }
-          if ($outside) { $outside.FullName; throw 'app data written outside the install folder' }
-
-          # 5. An update in place, as the updater runs it (/P /UPDATE, no /D: the folder comes
-          #    from the registry), keeps Z:\LocalAI\App\data as it is: settings changed after the
-          #    migration stay, no second migration, the stale AppData copy is not restored.
-          python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)',[('theme','light'),('ci.update_marker','kept')]); c.commit()" $db
-          $record = (Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash
-          Run $new @('/P', '/UPDATE')
-          if (-not (AppExe $newDir)) { throw 'update did not install into Z:\LocalAI\App' }
-          if (AppExe $oldDir) { throw 'update installed into the default folder on C:' }
-          # The WebView2 profile is created after storage start-up and migration: its return proves the app got that far.
-          Remove-Item -Recurse -Force "$newDir\data\webview"
-          StartAndStop (AppExe $newDir).FullName "$newDir\data\webview\EBWebView"
-          if ((Setting $db 'theme') -ne 'light') { throw 'update lost a setting or restored the AppData copy' }
-          if ((Setting $db 'ci.update_marker') -ne 'kept') { throw 'update lost data in Z:\LocalAI\App\data' }
-          if ((Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash -ne $record) { throw 'data migrated again after the update' }
-          if (Compare-Object $legacyBefore (Snapshot $legacy | Where-Object { $_ -notlike '\local-ai-data-moved.txt|*' })) { throw 'old AppData data changed by the update' }
-
-          # 6. Deleting the new data on purpose does not bring back the old copy.
-          Remove-Item -Recurse -Force "$newDir\data"
-          StartAndStop (AppExe $newDir).FullName "$newDir\data\local-ai.sqlite3"
-          if ((Setting "$newDir\data\local-ai.sqlite3" 'theme') -eq 'dark') { throw 'stale AppData copy restored' }
-          if (-not (Test-Path "$legacy\local-ai.sqlite3")) { throw 'old data deleted automatically' }
-          subst Z: /D
-          Write-Output 'upgrade checks passed'
+          $new = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          ./scripts/ci/windows-upgrade.ps1 -First "$env:RUNNER_TEMP/v0.2.1/$env:V021_SETUP" -Update $new
+      - name: Upgrade v0.2.0 data -> this build on Z -> this build (/P /UPDATE)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $new = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          ./scripts/ci/windows-upgrade.ps1 -First $new -Update $new
 
   # The sign, verify, draft and check-draft jobs of release.yml on the installer just
   # built, with the same commands: a throwaway key instead of the signing secrets and a

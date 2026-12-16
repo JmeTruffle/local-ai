@@ -1,47 +1,25 @@
-# Linux quality gates on every push to main and every PR that touches code.
-# Windows checks and the installer live in windows-build.yml (manual / labeled PR only).
+# Fast CI: Linux quality gates on every push to main and every PR.
+# A PR runs only the jobs its changed files need (scripts/ci/changed-areas.mjs);
+# a push to main runs all of them and refreshes the Rust cache.
+# Windows: windows-check.yml (Rust on Windows) and windows-build.yml (installer, on demand).
 name: CI
 
 on:
   push:
     branches: [main]
     paths:
-      - "src/**"
-      - "src-tauri/**"
-      - "index.html"
-      - "package.json"
-      - "package-lock.json"
-      - "vite.config.ts"
-      - "tsconfig*.json"
-      - "eslint.config.js"
-      - ".prettierrc.json"
-      - ".prettierignore"
-      - "rust-toolchain.toml"
+      - "**"
+      # Documentation needs no check; CHANGELOG.md carries the version.
+      - "!**.md"
+      - "!.claude/**"
       - "CHANGELOG.md"
-      - "scripts/check-version.mjs"
-      - "scripts/release/**"
-      - "tools/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/release.yml"
   pull_request:
     paths:
-      - "src/**"
-      - "src-tauri/**"
-      - "index.html"
-      - "package.json"
-      - "package-lock.json"
-      - "vite.config.ts"
-      - "tsconfig*.json"
-      - "eslint.config.js"
-      - ".prettierrc.json"
-      - ".prettierignore"
-      - "rust-toolchain.toml"
+      - "**"
+      # Documentation needs no check; CHANGELOG.md carries the version.
+      - "!**.md"
+      - "!.claude/**"
       - "CHANGELOG.md"
-      - "scripts/check-version.mjs"
-      - "scripts/release/**"
-      - "tools/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -58,8 +36,32 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
+  # Which jobs this change needs. Fails open: any error runs every job.
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      frontend: ${{ steps.areas.outputs.frontend }}
+      rust: ${{ steps.areas.outputs.rust }}
+      release: ${{ steps.areas.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - id: areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/changed-areas.mjs
+
   frontend:
     name: Frontend (typecheck, lint, format, test, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -81,6 +83,8 @@ jobs:
 
   rust:
     name: Rust (fmt, clippy, test) on Linux
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -93,7 +97,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saved only from main (below): a cache saved by a PR is visible to that PR alone.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -117,6 +123,20 @@ jobs:
       # The release check builds src-tauri/src/updater/signature.rs on its own.
       - working-directory: tools/verify-update
         run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+      - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        name: Keep only dependencies in the cache
+        working-directory: src-tauri
+        # The app's own artifacts change with every commit and are rebuilt anyway.
+        run: cargo clean --locked -p local-ai
+      - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The release chain of release.yml on a throwaway key, against a loopback fake
   # GitHub: the sign job's CLI install and trust checks, signing with the signed
@@ -124,6 +144,8 @@ jobs:
   # No secrets, no real release; the key exists only in RUNNER_TEMP of this job.
   release-dry-run:
     name: Release pipeline dry run (throwaway key, fake GitHub)
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
