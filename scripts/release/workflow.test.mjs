@@ -10,6 +10,8 @@ const read = async (name) =>
   );
 const release = await read("release.yml");
 const windows = await read("windows-build.yml");
+const check = await read("windows-check.yml");
+const ci = await read("ci.yml");
 
 /** Text of one job: from its key to the next job key. */
 function job(workflow, name) {
@@ -80,5 +82,49 @@ describe("Windows CI runs what the release runs", () => {
     expect(job(release, "check-draft")).toContain("check-release");
     expect(rehearsal).toContain("node scripts/release/dry-run.mjs out");
     expect(rehearsal).toContain("verify-update check-release");
+  });
+});
+
+describe("ci.yml and the release guard", () => {
+  // release.yml signs only a commit whose CI push run succeeded, so every commit on
+  // main, documentation-only ones included, must get a complete run.
+  it("runs on every push to main, uncancelled and unfiltered", () => {
+    expect(release).toContain("actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success");
+    expect(ci).toMatch(/\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n/);
+    expect(ci).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  });
+});
+
+describe("caches", () => {
+  const cacheKey = (workflow) => /key: (cargo-windows-[^\n]+)/.exec(workflow)?.[1];
+
+  // A cache saved by a PR is visible to that PR alone; main's cache serves every PR.
+  it("are saved only from pushes to main", () => {
+    for (const workflow of [ci, check, windows]) {
+      expect(workflow).not.toMatch(/actions\/cache@/);
+      const saves = workflow.split("actions/cache/save@").length - 1;
+      const guarded =
+        workflow.match(/- if: github\.event_name == 'push' && [^\n]+\n\s+uses: actions\/cache\/save@/g) ?? [];
+      expect(guarded).toHaveLength(saves);
+    }
+    expect(windows).not.toContain("actions/cache/save@");
+  });
+
+  it("the full Windows build restores the dependencies the Windows check saves", () => {
+    expect(cacheKey(check)).toBeDefined();
+    expect(cacheKey(windows)).toBe(cacheKey(check));
+    for (const setting of ['CARGO_PROFILE_DEV_DEBUG: "0"', 'CARGO_PROFILE_TEST_DEBUG: "0"']) {
+      expect(check).toContain(setting);
+      expect(windows).toContain(setting);
+    }
+  });
+});
+
+describe("Windows upgrade checks", () => {
+  it("use the published v0.2.1 installer with a fixed SHA-256 instead of building old releases", () => {
+    expect(windows).toMatch(/V021_SHA256: [0-9a-f]{64}\n/);
+    expect(windows).toContain('echo "$V021_SHA256  $dir/$V021_SETUP" | sha256sum -c -');
+    expect(windows).not.toMatch(/\n\s+ref: [0-9a-f]{40}\n/);
+    expect(windows.match(/npx tauri build/g)).toHaveLength(1);
   });
 });
