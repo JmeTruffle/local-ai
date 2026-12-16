@@ -15,13 +15,13 @@ describe("useSettings", () => {
   });
 
   it("loads settings under StrictMode", async () => {
-    invokeMock.mockResolvedValue({ theme: "dark" });
+    invokeMock.mockResolvedValue({ theme: "dark", sidebarCollapsed: false });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     expect(result.current.state.status).toBe("loading");
     await waitFor(() => {
       expect(result.current.state).toEqual({
         status: "ready",
-        settings: { theme: "dark" },
+        settings: { theme: "dark", sidebarCollapsed: false },
         saving: false,
         saveError: null,
       });
@@ -38,7 +38,7 @@ describe("useSettings", () => {
         error: { code: "STORAGE_UNAVAILABLE", message: "нет БД" },
       });
     });
-    invokeMock.mockResolvedValue({ theme: "light" });
+    invokeMock.mockResolvedValue({ theme: "light", sidebarCollapsed: false });
     act(() => {
       result.current.reload();
     });
@@ -48,7 +48,7 @@ describe("useSettings", () => {
   });
 
   it("keeps the previous theme and shows the error when saving fails", async () => {
-    invokeMock.mockResolvedValue({ theme: "system" });
+    invokeMock.mockResolvedValue({ theme: "system", sidebarCollapsed: false });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
       expect(result.current.state.status).toBe("ready");
@@ -60,7 +60,7 @@ describe("useSettings", () => {
     await waitFor(() => {
       expect(result.current.state).toEqual({
         status: "ready",
-        settings: { theme: "system" },
+        settings: { theme: "system", sidebarCollapsed: false },
         saving: false,
         saveError: { code: "STORAGE_FAILURE", message: "disk full" },
       });
@@ -68,7 +68,7 @@ describe("useSettings", () => {
   });
 
   it("ignores a stale save response that arrives after a newer one", async () => {
-    invokeMock.mockResolvedValue({ theme: "system" });
+    invokeMock.mockResolvedValue({ theme: "system", sidebarCollapsed: false });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
       expect(result.current.state.status).toBe("ready");
@@ -82,16 +82,16 @@ describe("useSettings", () => {
       result.current.setTheme("light");
     });
     await act(async () => {
-      second.resolve({ theme: "light" });
+      second.resolve({ theme: "light", sidebarCollapsed: false });
       await second.promise;
     });
     await act(async () => {
-      first.resolve({ theme: "dark" });
+      first.resolve({ theme: "dark", sidebarCollapsed: false });
       await first.promise;
     });
     expect(result.current.state).toMatchObject({
       status: "ready",
-      settings: { theme: "light" },
+      settings: { theme: "light", sidebarCollapsed: false },
       saving: false,
     });
   });
@@ -103,7 +103,7 @@ describe("useSettings", () => {
     const { result, unmount } = renderHook(() => useSettings(), { reactStrictMode: true });
     unmount();
     await act(async () => {
-      pending.resolve({ theme: "dark" });
+      pending.resolve({ theme: "dark", sidebarCollapsed: false });
       await pending.promise;
     });
     expect(result.current.state.status).toBe("loading");

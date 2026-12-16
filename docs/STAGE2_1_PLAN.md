@@ -110,6 +110,12 @@
 9. **Адаптивность:** container queries, минимальное окно 640×480, без горизонтальной прокрутки.
 10. **Логика не меняется:** `useRuntime`, IPC и Rust сохраняются. Меняются представление и одна UI-настройка.
 
+**Факт реализации (2026-12-16, ветка `claude/project-thread-ktoc3g`).**
+- Rust: настройка `ui.sidebar_collapsed` и команда `set_sidebar_collapsed`; `storage_usage` (обход `data\` в blocking-потоке, без перехода по ссылкам и junction, флаг `incomplete`, источник переноса из записи миграции); `open_folder` принимает только `data` или `logs`, путь вычисляется в Rust и открывается через `%SystemRoot%\explorer.exe`. Runtime Manager, StoragePaths, updater и Job Object не менялись.
+- Frontend: оболочка с sidebar (220/52 px, `Ctrl+B`, автосворачивание < 900 px без записи), страница «Модели» (строка модели + детали, сворачиваемые «Расширенная конфигурация» и «Журнал сервера»; журнал читается только в раскрытом виде), настройки с подразделами. Таймер загрузки тикает только в состоянии «Запуск».
+- Новые компоненты: `select`, `collapsible`, `tooltip` из `radix-ui`; удалены `card` и `radio-group`. Новых зависимостей нет.
+- Скриншоты (Chromium в контейнере, IPC подменён данными из `contract.fixture.json`, шрифт Segoe UI недоступен — fallback): обе темы, ширина 1280/1100/720 px, горизонтальной прокрутки нет. Это не проверка на Windows; DPI 100/125/150 % проверяет владелец.
+
 ## Матрица тестов
 Обозначения: **U** — Rust unit, **I** — Rust integration с fake HTTP (`fake-update-server`), **R** — Vitest + RTL, **W** — Windows CI, **M** — ручная проверка владельцем на ПК.
 

@@ -12,8 +12,11 @@ describe("typed IPC facade", () => {
   });
 
   it("sends the exact command and arguments", async () => {
-    invokeMock.mockResolvedValue({ theme: "light" });
-    await expect(setTheme("light")).resolves.toEqual({ ok: true, value: { theme: "light" } });
+    invokeMock.mockResolvedValue({ theme: "light", sidebarCollapsed: false });
+    await expect(setTheme("light")).resolves.toEqual({
+      ok: true,
+      value: { theme: "light", sidebarCollapsed: false },
+    });
     expect(invokeMock).toHaveBeenCalledWith("set_theme", { theme: "light" });
   });
 

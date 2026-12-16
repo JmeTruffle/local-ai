@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getSettings, setTheme as setThemeCommand } from "@/shared/ipc/commands";
+import {
+  getSettings,
+  setSidebarCollapsed as setSidebarCollapsedCommand,
+  setTheme as setThemeCommand,
+} from "@/shared/ipc/commands";
 import type { IpcError, Settings, Theme } from "@/shared/ipc/dto";
 
 export type SettingsState =
@@ -12,6 +16,8 @@ export type UseSettings = {
   state: SettingsState;
   reload: () => void;
   setTheme: (theme: Theme) => void;
+  /** Shown at once; reverted with `saveError` if the backend refuses to store it. */
+  setSidebarCollapsed: (collapsed: boolean) => void;
 };
 
 export function useSettings(): UseSettings {
@@ -54,5 +60,28 @@ export function useSettings(): UseSettings {
     });
   }, []);
 
-  return { state, reload, setTheme };
+  const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    const seq = ++saveSeq.current;
+    let previous: boolean | null = null;
+    setState((prev) => {
+      if (prev.status !== "ready") return prev;
+      previous = prev.settings.sidebarCollapsed;
+      return { ...prev, settings: { ...prev.settings, sidebarCollapsed: collapsed }, saveError: null };
+    });
+    void setSidebarCollapsedCommand(collapsed).then((result) => {
+      if (seq !== saveSeq.current) return;
+      setState((prev) => {
+        if (prev.status !== "ready") return prev;
+        if (result.ok) return { status: "ready", settings: result.value, saving: false, saveError: null };
+        const restored = previous ?? !collapsed;
+        return {
+          ...prev,
+          settings: { ...prev.settings, sidebarCollapsed: restored },
+          saveError: result.error,
+        };
+      });
+    });
+  }, []);
+
+  return { state, reload, setTheme, setSidebarCollapsed };
 }
