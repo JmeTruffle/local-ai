@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 // Regression: the first release run passed "$VERSION" through PowerShell, the
 // default shell of the Windows build job, so the guard got an empty version.
-const workflow = await readFile(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
+// Windows checkouts have CRLF line endings (core.autocrlf).
+const workflow = (
+  await readFile(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8")
+).replace(/\r\n/g, "\n");
 
 describe("release.yml", () => {
   it("runs every step in bash by default", () => {
