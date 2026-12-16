@@ -227,7 +227,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release/github.mjs draft "$VERSION" "$SHA" out
-          echo "Draft v$VERSION created for $SHA. Review it and press Publish release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft v$VERSION created for $SHA. Publish it only after all five jobs of this run succeeded (check-draft included)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-draft
@@ -261,8 +261,11 @@ jobs:
           path: out
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # Explicit bash with pipefail: a failed check must not be hidden by tee's exit code.
       - name: Draft is accepted by the app once published; latest.json signature verifies the installer
         working-directory: tools/verify-update
+        shell: bash
         run: |
+          set -euo pipefail
           cargo run --locked --release -- check-release ../../src-tauri/tauri.conf.json ../../out "$VERSION" https://api.github.com \
             | tee -a "$GITHUB_STEP_SUMMARY"
