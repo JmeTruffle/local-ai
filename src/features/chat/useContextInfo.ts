@@ -4,49 +4,57 @@ import { chatContext, type ContextInfo } from "@/shared/ipc/chat";
 
 export const CONTEXT_DEBOUNCE_MS = 400;
 
+export type ContextView = {
+  /** Last numbers received, possibly for an older text, branch or model. */
+  info: ContextInfo | null;
+  /** `info` was counted for exactly the current draft, branch and model. */
+  current: boolean;
+};
+
 /**
- * Exact numbers from the server (`/apply-template` + `/tokenize` in Rust),
- * refreshed after typing stops and whenever the branch or the model changes
- * (`key`). Unknown values stay `null`; nothing here blocks sending.
+ * Exact numbers from the server (`/apply-template` + `/tokenize` of the whole
+ * request in Rust), refreshed after typing stops and whenever the branch or
+ * the model changes (`key`). While a new count is pending the previous one is
+ * still shown, but marked as not current: nothing is decided on it.
  */
-export function useContextInfo(
-  conversationId: number | null,
-  draft: string,
-  key: string,
-): ContextInfo | null {
-  const [info, setInfo] = useState<ContextInfo | null>(null);
+export function useContextInfo(conversationId: number | null, draft: string, key: string): ContextView {
+  const requestKey = JSON.stringify([conversationId, draft, key]);
+  const [counted, setCounted] = useState<{ key: string; info: ContextInfo | null } | null>(null);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
       void chatContext(conversationId, draft).then((result) => {
-        if (active) setInfo(result.ok ? result.value : null);
+        if (active) setCounted({ key: requestKey, info: result.ok ? result.value : null });
       });
     }, CONTEXT_DEBOUNCE_MS);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [conversationId, draft, key]);
-  return info;
+  }, [conversationId, draft, requestKey]);
+  return { info: counted?.info ?? null, current: counted?.key === requestKey };
 }
 
 export type ContextLevel = "unknown" | "ok" | "notice" | "warning" | "full";
 
-/**
- * 75 % neutral notice, 90 % warning; "full" only when exact counts already
- * reach the limit (the real prompt is a few template tokens larger still).
- */
+/** 75 % neutral notice, 90 % warning, "full" when the exact request reaches the limit. */
 export function contextLevel(info: ContextInfo | null): { level: ContextLevel; used: number | null } {
-  if (info?.limit == null || info.history === null) return { level: "unknown", used: null };
-  const used = info.history + (info.draft ?? 0);
+  if (info?.limit == null || info.prompt === null) return { level: "unknown", used: null };
+  const used = info.prompt;
   const share = used / info.limit;
-  const level =
-    share >= 1 && info.draft !== null ? "full" : share >= 0.9 ? "warning" : share >= 0.75 ? "notice" : "ok";
+  const level = share >= 1 ? "full" : share >= 0.9 ? "warning" : share >= 0.75 ? "notice" : "ok";
   return { level, used };
 }
 
-export function contextWarning(info: ContextInfo | null): string | null {
-  switch (contextLevel(info).level) {
+/** Sending is refused only on a current exact count; never on an old or missing one. */
+export function contextBlocks(view: ContextView): boolean {
+  return view.current && contextLevel(view.info).level === "full";
+}
+
+export function contextWarning(view: ContextView): string | null {
+  const { level } = contextLevel(view.info);
+  if (level === "full" && !view.current) return "Контекст почти заполнен. Проверяю, поместится ли сообщение…";
+  switch (level) {
     case "notice":
       return "Занято больше 75 % контекста модели.";
     case "warning":

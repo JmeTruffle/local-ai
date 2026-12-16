@@ -11,7 +11,7 @@
 //! 5. stream; deltas go to the sink in batches, the reply is saved every 2 s;
 //! 6. finalize on every outcome: final write, one terminal event, release.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,8 @@ use tokio::sync::watch;
 
 use super::client::{ChatClient, ClientError, MAX_REPLY_BYTES, StreamItem, Target};
 use super::store::{
-    self, Begun, ConversationId, Exchange, MessageId, MessageView, Outcome, ReplyMeta, Status,
-    StoreError, Usage,
+    self, Begun, ConversationId, Exchange, MessageId, MessageView, Outcome, ReplyMeta, Role,
+    Status, StoreError, Usage,
 };
 use crate::error::{ErrorCode, IpcError};
 use crate::runtime::supervisor::{Endpoint, Supervisor};
@@ -87,17 +87,19 @@ pub struct Started {
     pub begun: Begun,
 }
 
-/// Context size for the composer. Token numbers come from the server
-/// (`/apply-template` + `/tokenize`); `None` when unavailable.
+/// Context numbers for the composer. Token numbers come from the server:
+/// the exact request is templated (`/apply-template`) and tokenized
+/// (`/tokenize`), so `prompt` is what the server would count. `None` when
+/// unavailable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextInfo {
     pub limit: Option<i64>,
-    /// Exact prompt of the active branch, as the server builds it.
-    pub history: Option<i64>,
-    /// Tokens of the draft text alone. The real prompt is a few template
-    /// tokens larger, so `history + draft >= limit` surely overflows.
-    pub draft: Option<i64>,
+    /// The prompt that sending now would make: the active branch as it is
+    /// sent to the model (finished, cancelled and interrupted replies with
+    /// text) plus the draft as the new user message, with the generation
+    /// prompt. Without a draft, the branch alone.
+    pub prompt: Option<i64>,
 }
 
 struct Slot {
@@ -107,13 +109,16 @@ struct Slot {
     cancel: watch::Sender<bool>,
 }
 
-/// Runtime generation, conversation and leaf of the active branch.
-type HistoryKey = (u64, ConversationId, Option<MessageId>);
+/// The last exact count: runtime generation and the messages counted.
+/// Keyed by the messages themselves, so any change of the branch, of a
+/// reply's text or status (streaming -> finished, cancelled, failed) or of
+/// the draft is a different key; a new runtime generation (other model or
+/// profile) too.
+type PromptKey = (u64, Vec<(Role, String)>);
 
 #[derive(Default)]
 struct CountCache {
-    /// (runtime generation, conversation, leaf) -> exact history tokens.
-    history: Option<(HistoryKey, i64)>,
+    prompt: Option<(PromptKey, i64)>,
     /// runtime generation -> n_ctx of an external server.
     external_ctx: Option<(u64, Option<i64>)>,
 }
@@ -125,8 +130,13 @@ pub struct ChatService {
     client: ChatClient,
     notice: NoticeFn,
     next_request: AtomicU64,
+    /// The running request. `idle` and the notice change only under this
+    /// lock, so a request that ends can never overwrite the state of the
+    /// next one.
     slot: Mutex<Option<Slot>>,
     idle: watch::Sender<bool>,
+    /// Set by `shutdown`: no new requests while the app exits.
+    closing: AtomicBool,
     counts: Mutex<CountCache>,
 }
 
@@ -292,14 +302,13 @@ enum End {
 /// Releases the slot and the pass even if the task unwinds.
 struct SlotGuard {
     service: Arc<ChatService>,
+    request_id: u64,
     _pass: TaskPass,
 }
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
-        *self.service.lock_slot() = None;
-        self.service.idle.send_replace(true);
-        (self.service.notice)(None);
+        self.service.release(self.request_id);
     }
 }
 
@@ -312,7 +321,17 @@ impl ChatService {
     ) -> Result<Arc<Self>, String> {
         let client =
             ChatClient::new().map_err(|e| format!("Не удалось создать HTTP-клиент чата: {e}"))?;
-        Ok(Arc::new(Self {
+        Ok(Self::with_client(state, supervisor, gate, notice, client))
+    }
+
+    pub(crate) fn with_client(
+        state: Arc<AppState>,
+        supervisor: Option<Supervisor>,
+        gate: Arc<MaintenanceGate>,
+        notice: NoticeFn,
+        client: ChatClient,
+    ) -> Arc<Self> {
+        Arc::new(Self {
             state,
             supervisor,
             gate,
@@ -321,8 +340,20 @@ impl ChatService {
             next_request: AtomicU64::new(1),
             slot: Mutex::new(None),
             idle: watch::channel(true).0,
+            closing: AtomicBool::new(false),
             counts: Mutex::new(CountCache::default()),
-        }))
+        })
+    }
+
+    /// Frees the slot of `request_id` (and only that one) and reports idle,
+    /// atomically with respect to `start`.
+    fn release(&self, request_id: u64) {
+        let mut slot = self.lock_slot();
+        if slot.as_ref().is_some_and(|s| s.request_id == request_id) {
+            *slot = None;
+            self.idle.send_replace(true);
+            (self.notice)(None);
+        }
     }
 
     fn lock_slot(&self) -> MutexGuard<'_, Option<Slot>> {
@@ -353,8 +384,14 @@ impl ChatService {
     /// Cancels the running generation and waits (bounded) until its final
     /// write is done. Called on exit before the supervisor shuts down.
     pub async fn shutdown(&self, timeout: Duration) -> bool {
-        if let Some(slot) = self.lock_slot().as_ref() {
-            slot.cancel.send_replace(true);
+        {
+            // Under the slot lock: a `start` either reserved its slot before
+            // (and is cancelled here) or sees `closing` and is refused.
+            let slot = self.lock_slot();
+            self.closing.store(true, Ordering::SeqCst);
+            if let Some(slot) = slot.as_ref() {
+                slot.cancel.send_replace(true);
+            }
         }
         let mut idle = self.idle.subscribe();
         tokio::time::timeout(timeout, idle.wait_for(|idle| *idle))
@@ -408,6 +445,9 @@ impl ChatService {
         let (cancel, cancelled) = watch::channel(false);
         {
             let mut slot = self.lock_slot();
+            if self.closing.load(Ordering::SeqCst) {
+                return Err(error(ErrorCode::ShuttingDown, "Приложение закрывается"));
+            }
             if slot.is_some() {
                 return Err(error(
                     ErrorCode::GenerationBusy,
@@ -425,13 +465,13 @@ impl ChatService {
         let pass = match self.gate.begin_task() {
             Ok(pass) => pass,
             Err(err) => {
-                *self.lock_slot() = None;
-                self.idle.send_replace(true);
+                self.release(request_id);
                 return Err(err);
             }
         };
         let guard = SlotGuard {
             service: Arc::clone(self),
+            request_id,
             _pass: pass,
         };
         let (endpoint, active) = self.endpoint().await?;
@@ -445,11 +485,18 @@ impl ChatService {
             .await?;
         let conversation_id = begun.conversation.id;
         let assistant_id = begun.assistant_message.id;
-        if let Some(slot) = self.lock_slot().as_mut() {
-            slot.conversation_id = Some(conversation_id);
-            slot.assistant_message_id = Some(assistant_id);
+        {
+            let mut slot = self.lock_slot();
+            if let Some(slot) = slot.as_mut().filter(|s| s.request_id == request_id) {
+                slot.conversation_id = Some(conversation_id);
+                slot.assistant_message_id = Some(assistant_id);
+                (self.notice)(Some(ActiveGeneration {
+                    request_id,
+                    conversation_id: Some(conversation_id),
+                    assistant_message_id: Some(assistant_id),
+                }));
+            }
         }
-        (self.notice)(self.active());
         sink.send(ChatEvent::Started {
             request_id,
             begun: Box::new(begun.clone()),
@@ -633,8 +680,8 @@ impl ChatService {
         ctx
     }
 
-    /// Context numbers for the composer. Never blocks on errors: unknown
-    /// values are `None`.
+    /// Context numbers for the composer. Never fails on server errors:
+    /// unknown values are `None`.
     pub async fn context(
         self: &Arc<Self>,
         conversation_id: Option<ConversationId>,
@@ -643,58 +690,46 @@ impl ChatService {
         let Ok((endpoint, _)) = self.endpoint().await else {
             return Ok(ContextInfo {
                 limit: None,
-                history: None,
-                draft: None,
+                prompt: None,
             });
         };
         let limit = self.ctx_size(&endpoint).await;
+        let mut messages = match conversation_id {
+            None => Vec::new(),
+            Some(id) => {
+                self.blocking(move |conn| store::active_history(conn, id))
+                    .await?
+            }
+        };
+        if !draft.trim().is_empty() {
+            messages.push((Role::User, draft));
+        }
+        let prompt = if messages.is_empty() {
+            Some(0)
+        } else {
+            self.count_prompt(&endpoint, messages).await
+        };
+        Ok(ContextInfo { limit, prompt })
+    }
+
+    async fn count_prompt(
+        &self,
+        endpoint: &Endpoint,
+        messages: Vec<(Role, String)>,
+    ) -> Option<i64> {
+        let key = (endpoint.generation, messages);
+        if let Some((cached, tokens)) = &self.lock_counts().prompt
+            && *cached == key
+        {
+            return Some(*tokens);
+        }
         let target = Target {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
-        let history = match conversation_id {
-            None => Some(0),
-            Some(id) => self.history_tokens(&endpoint, target, id).await?,
-        };
-        let draft = if draft.trim().is_empty() {
-            Some(0)
-        } else {
-            self.client.count_text(target, &draft, false).await.ok()
-        };
-        Ok(ContextInfo {
-            limit,
-            history,
-            draft,
-        })
-    }
-
-    async fn history_tokens(
-        self: &Arc<Self>,
-        endpoint: &Endpoint,
-        target: Target<'_>,
-        conversation_id: ConversationId,
-    ) -> Result<Option<i64>, IpcError> {
-        let (leaf, history) = self
-            .blocking(move |conn| {
-                let leaf = store::active_path(conn, conversation_id)?.last().copied();
-                Ok((leaf, store::active_history(conn, conversation_id)?))
-            })
-            .await?;
-        if history.is_empty() {
-            return Ok(Some(0));
-        }
-        let key = (endpoint.generation, conversation_id, leaf);
-        if let Some((cached, tokens)) = self.lock_counts().history
-            && cached == key
-        {
-            return Ok(Some(tokens));
-        }
-        // The prompt for the next message: history plus the generation prompt.
-        let tokens = self.client.count_prompt(target, &history).await.ok();
-        if let Some(tokens) = tokens {
-            self.lock_counts().history = Some((key, tokens));
-        }
-        Ok(tokens)
+        let tokens = self.client.count_prompt(target, &key.1).await.ok()?;
+        self.lock_counts().prompt = Some((key, tokens));
+        Some(tokens)
     }
 }
 

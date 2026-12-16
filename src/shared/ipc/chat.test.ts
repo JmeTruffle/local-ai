@@ -33,11 +33,10 @@ describe("chat IPC contract (shared with Rust tests)", () => {
     expect(parseActive(null)).toBeNull();
     expect(parseActive({ requestId: 0 })).toBeUndefined();
     expect(parseContextInfo(contract.chatContext)).toEqual(contract.chatContext);
-    expect(parseContextInfo({ limit: null, history: null, draft: null })).toEqual({
-      limit: null,
-      history: null,
-      draft: null,
-    });
+    expect(parseContextInfo({ limit: null, prompt: null })).toEqual({ limit: null, prompt: null });
+    expect(parseContextInfo({ limit: 8192, prompt: -1 })).toBeNull();
+    // The old shape (history and draft counted separately) is not accepted.
+    expect(parseContextInfo({ limit: 8192, history: 82, draft: 5 })).toBeNull();
   });
 
   const reply = contract.chatFinished.message;

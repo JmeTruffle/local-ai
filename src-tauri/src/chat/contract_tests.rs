@@ -192,8 +192,7 @@ fn generation_events_match_contract() {
 
     let context = ContextInfo {
         limit: Some(8192),
-        history: Some(82),
-        draft: Some(5),
+        prompt: Some(87),
     };
     assert_eq!(to_value(context), fixture("chatContext"));
 }

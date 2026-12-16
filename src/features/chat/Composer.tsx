@@ -1,16 +1,16 @@
 import { ArrowUp, Square } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
-import type { ContextInfo } from "@/shared/ipc/chat";
 import { cn } from "@/shared/lib/cn";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 
 import { formatTokens } from "./format";
-import { contextLevel, contextWarning } from "./useContextInfo";
+import { contextBlocks, contextLevel, type ContextView, contextWarning } from "./useContextInfo";
 
 const MAX_BYTES = 256 * 1024;
 
-function ContextMeter({ info }: { info: ContextInfo | null }) {
+function ContextMeter({ view }: { view: ContextView }) {
+  const { info, current } = view;
   const { level, used } = contextLevel(info);
   if (info?.limit == null) {
     return <span className="text-meta text-muted-foreground">Контекст неизвестен</span>;
@@ -20,8 +20,8 @@ function ContextMeter({ info }: { info: ContextInfo | null }) {
   const exact =
     used === null
       ? `Лимит ${info.limit.toLocaleString("ru-RU")} токенов (данные сервера). Заполнение сейчас не посчитано.`
-      : `${used.toLocaleString("ru-RU")} из ${info.limit.toLocaleString("ru-RU")} токенов по данным сервера` +
-        (info.draft ? "; шаблон чата добавит ещё несколько токенов" : "");
+      : `${used.toLocaleString("ru-RU")} из ${info.limit.toLocaleString("ru-RU")} токенов: точный подсчёт сервера для запроса вместе с набранным сообщением` +
+        (current ? "" : ". Обновляется…");
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -57,11 +57,11 @@ export function Composer({
   generating: boolean;
   /** Why sending is not possible now, shown above the field. */
   disabledReason: string | null;
-  context: ContextInfo | null;
+  context: ContextView;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const tooLong = new TextEncoder().encode(value).length > MAX_BYTES;
-  const full = contextLevel(context).level === "full";
+  const full = contextBlocks(context);
   const canSend = !generating && disabledReason === null && value.trim() !== "" && !tooLong && !full;
 
   // Grows with the text up to the CSS max height.
@@ -104,7 +104,7 @@ export function Composer({
           className="max-h-60 min-h-6 w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground"
         />
         <div className="flex items-center justify-between gap-2">
-          <ContextMeter info={context} />
+          <ContextMeter view={context} />
           {generating ? (
             <button
               type="button"

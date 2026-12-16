@@ -371,7 +371,6 @@
   },
   "chatContext": {
     "limit": 8192,
-    "history": 82,
-    "draft": 5
+    "prompt": 87
   }
 }

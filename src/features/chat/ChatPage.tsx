@@ -141,11 +141,20 @@ export function ChatPage({
           : [],
     [ready, live],
   );
-  const leafId = messages.at(-1)?.id ?? 0;
+  // What the count depends on besides the draft: the branch (its last message,
+  // including a reply that finished, failed or was cancelled under the same
+  // id) and the running model.
+  const leaf = messages.at(-1);
   const context = useContextInfo(
     conversationId,
     draft,
-    `${leafId}:${runtime?.generation ?? 0}:${runtime?.state.state ?? ""}`,
+    [
+      leaf?.id ?? 0,
+      leaf?.status ?? "",
+      leaf?.content.length ?? 0,
+      runtime?.generation ?? 0,
+      runtime?.state.state ?? "",
+    ].join(":"),
   );
 
   // A new chat is stored with its first message: show it as a normal chat.

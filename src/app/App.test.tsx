@@ -76,7 +76,7 @@ function route(overrides: Partial<Record<string, Handler>> = {}) {
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
     chat_list: () => Promise.resolve({ items: [], nextCursor: null }),
     chat_active: () => Promise.resolve(null),
-    chat_context: () => Promise.resolve({ limit: 8192, history: 0, draft: 0 }),
+    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0 }),
     set_last_conversation: (args) =>
       Promise.resolve({
         sidebarCollapsed: false,

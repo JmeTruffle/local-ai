@@ -13,6 +13,7 @@ function Harness(props: {
   onStop: () => void;
   generating?: boolean;
   context?: ContextInfo | null;
+  current?: boolean;
   disabledReason?: string | null;
 }) {
   const [value, setValue] = useState("");
@@ -25,7 +26,7 @@ function Harness(props: {
         onStop={props.onStop}
         generating={props.generating ?? false}
         disabledReason={props.disabledReason ?? null}
-        context={props.context ?? null}
+        context={{ info: props.context ?? null, current: props.current ?? true }}
       />
     </TooltipProvider>
   );
@@ -61,7 +62,7 @@ describe("Composer", () => {
   it("shows exact context use and warns near the limit without blocking", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    render(<Harness onSend={onSend} onStop={vi.fn()} context={{ limit: 8192, history: 7500, draft: 10 }} />);
+    render(<Harness onSend={onSend} onStop={vi.fn()} context={{ limit: 8192, prompt: 7510 }} />);
     expect(screen.getByRole("status").textContent).toMatch(/почти заполнен/);
     await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "вопрос{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -70,7 +71,7 @@ describe("Composer", () => {
   it("does not send what surely exceeds the context", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    render(<Harness onSend={onSend} onStop={vi.fn()} context={{ limit: 8192, history: 8190, draft: 5 }} />);
+    render(<Harness onSend={onSend} onStop={vi.fn()} context={{ limit: 8192, prompt: 8195 }} />);
     expect(screen.getByRole("status").textContent).toMatch(/не поместится/);
     await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "вопрос{Enter}");
     expect(onSend).not.toHaveBeenCalled();
@@ -79,10 +80,19 @@ describe("Composer", () => {
   it("sends when the context size is unknown", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    render(
-      <Harness onSend={onSend} onStop={vi.fn()} context={{ limit: null, history: null, draft: null }} />,
-    );
+    render(<Harness onSend={onSend} onStop={vi.fn()} context={{ limit: null, prompt: null }} />);
     await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "вопрос{Enter}");
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("never refuses on a count made for an older text, branch or model", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <Harness onSend={onSend} onStop={vi.fn()} context={{ limit: 8192, prompt: 8195 }} current={false} />,
+    );
+    expect(screen.getByRole("status").textContent).toMatch(/Проверяю/);
+    await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "короче{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 });

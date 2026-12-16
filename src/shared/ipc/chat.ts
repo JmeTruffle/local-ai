@@ -70,7 +70,11 @@ export type ActiveGeneration = {
   conversationId: number | null;
   assistantMessageId: number | null;
 };
-export type ContextInfo = { limit: number | null; history: number | null; draft: number | null };
+/**
+ * `prompt`: exact tokens of the request that sending now would make (the
+ * branch as sent to the model plus the draft), counted by the server.
+ */
+export type ContextInfo = { limit: number | null; prompt: number | null };
 
 export type ChatEvent =
   | ({ type: "started"; requestId: number } & Begun)
@@ -288,14 +292,8 @@ export function parseActive(v: unknown): ActiveGeneration | null | undefined {
 }
 
 export function parseContextInfo(v: unknown): ContextInfo | null {
-  if (
-    !isRecord(v) ||
-    !nullable(v.limit, isCount) ||
-    !nullable(v.history, isCount) ||
-    !nullable(v.draft, isCount)
-  )
-    return null;
-  return { limit: v.limit, history: v.history, draft: v.draft };
+  if (!isRecord(v) || !nullable(v.limit, isCount) || !nullable(v.prompt, isCount)) return null;
+  return { limit: v.limit, prompt: v.prompt };
 }
 
 const parseUnit = (v: unknown): true | null => (v === null ? true : null);

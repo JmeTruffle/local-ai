@@ -85,6 +85,8 @@ pub enum StreamItem {
 #[derive(Debug, Clone)]
 pub struct ChatClient {
     client: reqwest::Client,
+    /// [`IDLE_TIMEOUT`]; shorter in tests.
+    idle_timeout: Duration,
 }
 
 pub fn messages_json(history: &[(Role, String)]) -> Value {
@@ -106,7 +108,16 @@ impl ChatClient {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            idle_timeout: IDLE_TIMEOUT,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
+        self
     }
 
     fn post(
@@ -141,9 +152,13 @@ impl ChatClient {
             "stream": true,
             "stream_options": { "include_usage": true },
         });
-        let response = with_idle_timeout(self.post(target, "/v1/chat/completions", &body).send())
-            .await?
-            .map_err(ClientError::Connection)?;
+        let response = tokio::time::timeout(
+            self.idle_timeout,
+            self.post(target, "/v1/chat/completions", &body).send(),
+        )
+        .await
+        .map_err(|_| ClientError::Timeout)?
+        .map_err(ClientError::Connection)?;
         let status = response.status().as_u16();
         if status != 200 {
             return Err(error_from_response(status, response).await);
@@ -153,6 +168,8 @@ impl ChatClient {
             parser: SseParser::new(MAX_SSE_LINE),
             pending: std::collections::VecDeque::new(),
             ended: false,
+            idle_timeout: self.idle_timeout,
+            deadline: tokio::time::Instant::now() + self.idle_timeout,
         })
     }
 
@@ -202,21 +219,12 @@ impl ChatClient {
             .get("prompt")
             .and_then(Value::as_str)
             .ok_or(ClientError::Invalid("apply-template without prompt"))?;
-        self.count_text(target, prompt, true).await
-    }
-
-    /// Tokens of a plain text (`special`: the text is a full templated prompt).
-    pub async fn count_text(
-        &self,
-        target: Target<'_>,
-        text: &str,
-        special: bool,
-    ) -> Result<i64, ClientError> {
+        // The templated prompt carries the special tokens as text.
         let tokens = self
             .post_json(
                 target,
                 "/tokenize",
-                &json!({ "content": text, "add_special": special, "parse_special": special }),
+                &json!({ "content": prompt, "add_special": true, "parse_special": true }),
             )
             .await?;
         let count = tokens
@@ -248,12 +256,6 @@ impl ChatClient {
         }
         serde_json::from_slice(&bytes).map_err(|_| ClientError::Invalid("not JSON"))
     }
-}
-
-async fn with_idle_timeout<T>(future: impl Future<Output = T>) -> Result<T, ClientError> {
-    tokio::time::timeout(IDLE_TIMEOUT, future)
-        .await
-        .map_err(|_| ClientError::Timeout)
 }
 
 async fn error_from_response(status: u16, mut response: reqwest::Response) -> ClientError {
@@ -297,10 +299,16 @@ pub struct ChatStream {
     parser: SseParser,
     pending: std::collections::VecDeque<StreamItem>,
     ended: bool,
+    idle_timeout: Duration,
+    /// Moves only when bytes arrive. The caller may drop `next()` at any
+    /// await (it races batching ticks and saves): a per-call timeout would
+    /// restart each time and never fire.
+    deadline: tokio::time::Instant,
 }
 
 impl ChatStream {
-    /// Next item; `End` once, then `None`.
+    /// Next item; `End` once, then `None`. Cancel-safe: nothing is lost or
+    /// reset if the future is dropped before it completes.
     pub async fn next(&mut self) -> Result<Option<StreamItem>, ClientError> {
         loop {
             if let Some(item) = self.pending.pop_front() {
@@ -312,9 +320,11 @@ impl ChatStream {
             if self.ended {
                 return Ok(None);
             }
-            let chunk = with_idle_timeout(self.response.chunk())
-                .await?
+            let chunk = tokio::time::timeout_at(self.deadline, self.response.chunk())
+                .await
+                .map_err(|_| ClientError::Timeout)?
                 .map_err(ClientError::Connection)?;
+            self.deadline = tokio::time::Instant::now() + self.idle_timeout;
             let Some(chunk) = chunk else {
                 // llama-server always ends with `[DONE]`: anything else is a
                 // dropped connection (server crash or stop).
