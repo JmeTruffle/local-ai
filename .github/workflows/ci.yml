@@ -167,7 +167,11 @@ jobs:
           "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$exe.sig" "$V"
           refuse "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$exe.sig" 0.2.2
           refuse "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$RUNNER_TEMP/other.exe.sig" "$V"
+          # The production key in tauri.conf.json does not accept a throwaway signature,
+          # and a config with the app's test key is refused outright.
           refuse "$VERIFY" src-tauri/tauri.conf.json "$exe" "$exe.sig" "$V"
+          jq -n --rawfile k src-tauri/tests/fixtures/updater/test.key.pub '{plugins: {updater: {pubkey: ($k | rtrimstr("\n"))}}}' > "$RUNNER_TEMP/test-key-conf.json"
+          refuse "$VERIFY" "$RUNNER_TEMP/test-key-conf.json" "$exe" "$exe.sig" "$V"
       - name: Draft job script against a fake GitHub, then the check-draft job
         run: |
           set -euo pipefail
@@ -178,6 +182,7 @@ jobs:
           jq -e --arg sha "$GITHUB_SHA" --arg h "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" \
             '(.body | contains($sha)) and (.body | contains($h))' "$OUT/release.json"
           refuse "$VERIFY" check-release src-tauri/tauri.conf.json "$OUT" "$V" "$base"
+          refuse "$VERIFY" check-release "$RUNNER_TEMP/test-key-conf.json" "$OUT" "$V" "$base"
           refuse "$VERIFY" check-release "$RUNNER_TEMP/conf.json" "$OUT" "$V" https://api.github.com
           # latest.json pointing elsewhere, and an installer that is not the signed one.
           cp "$OUT/latest.json" "$RUNNER_TEMP/latest.json"

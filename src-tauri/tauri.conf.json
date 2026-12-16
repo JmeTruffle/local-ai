@@ -53,7 +53,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg1Q0FDRjFCNTExRkY0ODkKUldTSjlCOVJHOC9LaGNpaU92WjM0emQrdHhPekM2bENVdG11b1R6MDVVYzk2M1ZBczRHZTFqZ2IK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU0MDcyNDM2M0ZERkI3MkIKUldRcnQ5OC9OaVFINU1jS2ZUcmI5b3pSRWlxWG5BSTUzUHM1MWVIbkd5T2pxSnNDWVp5eVErbGwK",
       "endpoints": ["https://api.github.com/repos/JmeTruffle/local-ai/releases/latest"],
       "requireSignedVersion": true,
       "allowDowngrades": false,

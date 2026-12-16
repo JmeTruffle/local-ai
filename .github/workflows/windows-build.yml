@@ -87,7 +87,7 @@ jobs:
           & $tool "$keys\conf.json" $setup "$setup.sig" '9.9.9'
           if ($LASTEXITCODE -eq 0) { throw 'signature accepted for another version' }
           & $tool src-tauri/tauri.conf.json $setup "$setup.sig" $version
-          if ($LASTEXITCODE -eq 0) { throw 'signature from a foreign key or the test key accepted' }
+          if ($LASTEXITCODE -eq 0) { throw 'throwaway signature accepted by the production key' }
           Remove-Item -Recurse -Force $keys, "$setup.sig"
           Write-Output 'signing mechanism checks passed'
           # The expected refusals above leave a non-zero $LASTEXITCODE behind.
