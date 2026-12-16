@@ -77,6 +77,7 @@
 - actions закреплены по SHA;
 - **без `actions/cache`**, без кешей setup-node и cargo, без артефактов других запусков и PR;
 - на `pull_request` не запускается.
+- все шаги выполняются в bash (`defaults.run.shell: bash`), в том числе в Windows-job `build`: в PowerShell `"$VERSION"` — пустая переменная PowerShell, а не переменная окружения (первый запуск 2026-12-16 упал на этом в guard). Проверяется тестом `scripts/release/workflow.test.mjs` и шагом Windows CI, который передаёт версию в релизные скрипты так же, как `release.yml`.
 
 | Job | Права | Секреты | Код репозитория | Что делает |
 | --- | --- | --- | --- | --- |

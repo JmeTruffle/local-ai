@@ -18,6 +18,13 @@ on:
 
 permissions: {}
 
+# Every run step is bash, on the Windows build job too: its default shell would be
+# PowerShell, where "$VERSION" is an empty PowerShell variable, not the env var.
+# scripts/release/workflow.test.mjs keeps it so.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: release
   cancel-in-progress: false
@@ -68,6 +75,7 @@ jobs:
       # All pages, fail-closed; strictly newer than every published release.
       # Drafts are invisible to this read-only token; the draft job repeats the check.
       - name: No tag or release for this version, newer than published
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}

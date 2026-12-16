@@ -60,6 +60,29 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+      # Regression for the first release run: on Windows the version must reach the release
+      # script exactly as in release.yml (step output -> env -> bash "$VERSION" -> node).
+      - name: Release version for the release scripts
+        id: version
+        shell: bash
+        run: echo "version=$(node scripts/check-version.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Release scripts get the version on Windows (guard and draft against a fake GitHub)
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          [ -n "$VERSION" ] || { echo "::error::empty version"; exit 1; }
+          dir="$RUNNER_TEMP/release-dry-run"
+          mkdir -p "$dir"
+          cp "src-tauri/target/release/bundle/nsis/Local AI_${VERSION}_x64-setup.exe" "$dir/Local.AI_${VERSION}_x64-setup.exe"
+          echo "c3RhbmQtaW4=" > "$dir/Local.AI_${VERSION}_x64-setup.exe.sig"
+          echo "- dry run" > "$dir/notes.md"
+          node scripts/release/dry-run.mjs "$dir" "$VERSION" "$GITHUB_SHA"
+          tag=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tag_name)' "$dir/release.json")
+          [ "$tag" = "v$VERSION" ] || { echo "::error::draft tag $tag, expected v$VERSION"; exit 1; }
+          rm -rf "$dir"
+          echo "release scripts got version $VERSION"
       - name: Signing mechanism with a temporary test key (never stored)
         shell: pwsh
         timeout-minutes: 10
