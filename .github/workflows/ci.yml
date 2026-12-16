@@ -19,8 +19,10 @@ on:
       - "rust-toolchain.toml"
       - "CHANGELOG.md"
       - "scripts/check-version.mjs"
+      - "scripts/release/**"
       - "tools/**"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
   pull_request:
     paths:
       - "src/**"
@@ -36,8 +38,10 @@ on:
       - "rust-toolchain.toml"
       - "CHANGELOG.md"
       - "scripts/check-version.mjs"
+      - "scripts/release/**"
       - "tools/**"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -113,3 +117,74 @@ jobs:
       # The release check builds src-tauri/src/updater/signature.rs on its own.
       - working-directory: tools/verify-update
         run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+
+  # The release chain of release.yml on a throwaway key, against a loopback fake
+  # GitHub: the sign job's CLI install and trust checks, signing with the signed
+  # version, the draft job's script and the check-draft job's parser check.
+  # No secrets, no real release; the key exists only in RUNNER_TEMP of this job.
+  release-dry-run:
+    name: Release pipeline dry run (throwaway key, fake GitHub)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      V: "0.2.1"
+      VERIFY: tools/verify-update/target/release/verify-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Same commands as the sign job of release.yml (no cache there either).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit signatures
+      - run: bash scripts/release/check-cli-provenance.sh
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - working-directory: tools/verify-update
+        run: cargo build --locked --release
+      - name: Sign a stand-in installer with a throwaway key
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/key"; mkdir -p "$key" "$OUT"
+          node_modules/.bin/tauri signer generate --ci -p "" -w "$key/throwaway.key" >/dev/null
+          jq -n --arg k "$(cat "$key/throwaway.key.pub")" '{plugins: {updater: {pubkey: $k}}}' > "$RUNNER_TEMP/conf.json"
+          head -c 1048576 /dev/urandom > "$OUT/Local.AI_${V}_x64-setup.exe"
+          printf -- '- Проверка конвейера\n' > "$OUT/notes.md"
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$key/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            node_modules/.bin/tauri signer sign --app-version "$V" "$OUT/Local.AI_${V}_x64-setup.exe"
+          cp "$OUT/Local.AI_${V}_x64-setup.exe" "$RUNNER_TEMP/other.exe"
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$key/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            node_modules/.bin/tauri signer sign --app-version 0.2.0 "$RUNNER_TEMP/other.exe"
+          rm -rf "$key"
+      - name: Verify job accepts the signature and refuses wrong ones
+        run: |
+          set -euo pipefail
+          refuse() { if "$@"; then echo "::error::accepted: $*"; exit 1; fi; }
+          exe="$OUT/Local.AI_${V}_x64-setup.exe"
+          "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$exe.sig" "$V"
+          refuse "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$exe.sig" 0.2.2
+          refuse "$VERIFY" "$RUNNER_TEMP/conf.json" "$exe" "$RUNNER_TEMP/other.exe.sig" "$V"
+          refuse "$VERIFY" src-tauri/tauri.conf.json "$exe" "$exe.sig" "$V"
+      - name: Draft job script against a fake GitHub, then the check-draft job
+        run: |
+          set -euo pipefail
+          refuse() { if "$@"; then echo "::error::accepted: $*"; exit 1; fi; }
+          node scripts/release/dry-run.mjs "$OUT" "$V" "$GITHUB_SHA"
+          base=$(cat "$OUT/api-base")
+          "$VERIFY" check-release "$RUNNER_TEMP/conf.json" "$OUT" "$V" "$base"
+          jq -e --arg sha "$GITHUB_SHA" --arg h "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" \
+            '(.body | contains($sha)) and (.body | contains($h))' "$OUT/release.json"
+          refuse "$VERIFY" check-release src-tauri/tauri.conf.json "$OUT" "$V" "$base"
+          refuse "$VERIFY" check-release "$RUNNER_TEMP/conf.json" "$OUT" "$V" https://api.github.com
+          # latest.json pointing elsewhere, and an installer that is not the signed one.
+          cp "$OUT/latest.json" "$RUNNER_TEMP/latest.json"
+          jq '.platforms["windows-x86_64"].url += "0"' "$RUNNER_TEMP/latest.json" > "$OUT/latest.json"
+          refuse "$VERIFY" check-release "$RUNNER_TEMP/conf.json" "$OUT" "$V" "$base"
+          cp "$RUNNER_TEMP/latest.json" "$OUT/latest.json"
+          cp "$RUNNER_TEMP/other.exe" "$OUT/Local.AI_${V}_x64-setup.exe"
+          printf 'x' | dd of="$OUT/Local.AI_${V}_x64-setup.exe" bs=1 seek=100 conv=notrunc status=none
+          refuse "$VERIFY" check-release "$RUNNER_TEMP/conf.json" "$OUT" "$V" "$base"
+          echo "release dry run checks passed"

@@ -22,9 +22,19 @@ export default defineConfig({
     sourcemap: false,
   },
   test: {
-    environment: "jsdom",
-    setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
-    include: ["src/**/*.test.{ts,tsx}"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "app",
+          environment: "jsdom",
+          setupFiles: ["./src/test/setup.ts"],
+          include: ["src/**/*.test.{ts,tsx}"],
+        },
+      },
+      // Release scripts run in plain Node (release.yml), so their tests do too.
+      { test: { name: "scripts", environment: "node", include: ["scripts/**/*.test.mjs"] } },
+    ],
   },
 });
