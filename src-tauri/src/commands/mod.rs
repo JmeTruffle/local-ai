@@ -20,7 +20,6 @@ use crate::state::AppState;
 use crate::storage::settings::Settings;
 use crate::storage::usage::{self, StorageUsage};
 use crate::updater::gate::MaintenanceGate;
-use crate::window_theme;
 
 type SharedState = Arc<AppState>;
 
@@ -50,20 +49,6 @@ pub async fn get_app_info(
 #[tauri::command]
 pub async fn get_settings(state: State<'_, SharedState>) -> Result<Settings, IpcError> {
     run_blocking(&state, settings_service::get).await
-}
-
-#[tauri::command]
-pub async fn set_theme(
-    app: AppHandle,
-    state: State<'_, SharedState>,
-    theme: String,
-) -> Result<Settings, IpcError> {
-    let stored: Settings =
-        run_blocking(&state, move |s| settings_service::set_theme(s, &theme)).await?;
-    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
-        window_theme::apply(&window, stored.theme);
-    }
-    Ok(stored)
 }
 
 #[tauri::command]

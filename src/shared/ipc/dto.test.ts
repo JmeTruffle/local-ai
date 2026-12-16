@@ -13,7 +13,8 @@ describe("IPC contract (shared with Rust tests)", () => {
   });
 
   it("parses settings and backend errors", () => {
-    expect(parseSettings(contract.settings)).toEqual({ theme: "dark", sidebarCollapsed: true });
+    expect(parseSettings(contract.settings)).toEqual({ sidebarCollapsed: true });
+    // A v0.2.1 payload shape is not accepted: the theme is gone from the contract.
     expect(parseSettings({ theme: "dark" })).toBeNull();
     expect(toIpcError(contract.error)).toEqual(contract.error);
   });
@@ -39,7 +40,7 @@ describe("storage usage", () => {
 });
 
 describe("validators reject malformed payloads", () => {
-  it.each([null, "dark", [], {}, { theme: "purple" }, { theme: "Dark" }, { theme: 1 }])(
+  it.each([null, "dark", [], {}, { sidebarCollapsed: "true" }, { sidebarCollapsed: 1 }])(
     "parseSettings(%j) is null",
     (payload) => {
       expect(parseSettings(payload)).toBeNull();

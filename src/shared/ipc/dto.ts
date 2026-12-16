@@ -4,10 +4,7 @@
  * `contract.fixture.json`, which the Rust tests check too.
  */
 
-export const THEMES = ["system", "dark", "light"] as const;
-export type Theme = (typeof THEMES)[number];
-
-export type Settings = { theme: Theme; sidebarCollapsed: boolean };
+export type Settings = { sidebarCollapsed: boolean };
 
 export type StorageUsage = {
   dataDir: string;
@@ -80,13 +77,9 @@ function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
-export function isTheme(value: unknown): value is Theme {
-  return isString(value) && (THEMES as readonly string[]).includes(value);
-}
-
 export function parseSettings(value: unknown): Settings | null {
-  if (!isRecord(value) || !isTheme(value.theme) || typeof value.sidebarCollapsed !== "boolean") return null;
-  return { theme: value.theme, sidebarCollapsed: value.sidebarCollapsed };
+  if (!isRecord(value) || typeof value.sidebarCollapsed !== "boolean") return null;
+  return { sidebarCollapsed: value.sidebarCollapsed };
 }
 
 const isCount = (value: unknown): value is number =>

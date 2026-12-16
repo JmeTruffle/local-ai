@@ -24,12 +24,11 @@
     }
   },
   "settings": {
-    "theme": "dark",
     "sidebarCollapsed": true
   },
   "error": {
     "code": "INVALID_ARGUMENT",
-    "message": "Неподдерживаемая тема \"purple\""
+    "message": "Неизвестная папка \"temp\""
   },
   "runtimeOverview": {
     "settings": {

@@ -3,7 +3,6 @@
 const COMMANDS: &[&str] = &[
     "get_app_info",
     "get_settings",
-    "set_theme",
     "set_sidebar_collapsed",
     "storage_usage",
     "open_folder",

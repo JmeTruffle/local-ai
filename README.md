@@ -2,7 +2,7 @@
 
 Персональное desktop-приложение для Windows 11 x64 для работы с локальными LLM. Стек: Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS, shadcn/ui, SQLite. Требования проекта: `CLAUDE.md`, `.claude/rules/`, `docs/PRODUCT_SPEC.md`, `docs/ROADMAP.md`.
 
-Текущее состояние — этап 2 (Runtime Manager + Bonsai, v0.2.0): запуск и остановка существующей установки Bonsai (PrismML `llama-server`) из приложения, подключение к уже работающему серверу, проверки перед запуском, журнал сервера. Плюс этап 1: тема system/light/dark в SQLite, сведения о приложении. Чата и мониторинга пока нет (этапы 3 и 4).
+Текущее состояние — этап 2 (Runtime Manager + Bonsai, v0.2.0): запуск и остановка существующей установки Bonsai (PrismML `llama-server`) из приложения, подключение к уже работающему серверу, проверки перед запуском, журнал сервера. Плюс этап 1: сведения о приложении. С v0.2.2 интерфейс только в тёмной теме. Чата и мониторинга пока нет (этапы 3 и 4).
 
 ## Работа с моделью (v0.2.0)
 1. «Модель» → «Выбрать папку…» → папка установки, например `Z:\LocalAI\Bonsai-demo`. Приложение проверяет `bin\cuda\llama-server.exe`, `llama-server-impl.dll`, а в `models\bonsai25-gguf\27B` — модель `*-PTQ1_0-mtp.gguf` (или `*-PTQ1_0.gguf`) и её vision-проектор `*mmproj*.gguf` (например `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf`, заголовок GGUF с архитектурой `clip`). Ничего в папке не меняет.

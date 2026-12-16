@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  getSettings,
-  setSidebarCollapsed as setSidebarCollapsedCommand,
-  setTheme as setThemeCommand,
-} from "@/shared/ipc/commands";
-import type { IpcError, Settings, Theme } from "@/shared/ipc/dto";
+import { getSettings, setSidebarCollapsed as setSidebarCollapsedCommand } from "@/shared/ipc/commands";
+import type { IpcError, Settings } from "@/shared/ipc/dto";
 
 export type SettingsState =
   | { status: "loading" }
   | { status: "error"; error: IpcError }
-  | { status: "ready"; settings: Settings; saving: boolean; saveError: IpcError | null };
+  | { status: "ready"; settings: Settings; saveError: IpcError | null };
 
 export type UseSettings = {
   state: SettingsState;
   reload: () => void;
-  setTheme: (theme: Theme) => void;
   /** Shown at once; reverted with `saveError` if the backend refuses to store it. */
   setSidebarCollapsed: (collapsed: boolean) => void;
 };
@@ -32,7 +27,7 @@ export function useSettings(): UseSettings {
       if (!active) return;
       setState(
         result.ok
-          ? { status: "ready", settings: result.value, saving: false, saveError: null }
+          ? { status: "ready", settings: result.value, saveError: null }
           : { status: "error", error: result.error },
       );
     });
@@ -44,20 +39,6 @@ export function useSettings(): UseSettings {
   const reload = useCallback(() => {
     setState({ status: "loading" });
     setLoadToken((token) => token + 1);
-  }, []);
-
-  const setTheme = useCallback((theme: Theme) => {
-    const seq = ++saveSeq.current;
-    setState((prev) => (prev.status === "ready" ? { ...prev, saving: true, saveError: null } : prev));
-    void setThemeCommand(theme).then((result) => {
-      if (seq !== saveSeq.current) return;
-      setState((prev) => {
-        if (prev.status !== "ready") return prev;
-        return result.ok
-          ? { status: "ready", settings: result.value, saving: false, saveError: null }
-          : { ...prev, saving: false, saveError: result.error };
-      });
-    });
   }, []);
 
   const setSidebarCollapsed = useCallback((collapsed: boolean) => {
@@ -72,7 +53,7 @@ export function useSettings(): UseSettings {
       if (seq !== saveSeq.current) return;
       setState((prev) => {
         if (prev.status !== "ready") return prev;
-        if (result.ok) return { status: "ready", settings: result.value, saving: false, saveError: null };
+        if (result.ok) return { status: "ready", settings: result.value, saveError: null };
         const restored = previous ?? !collapsed;
         return {
           ...prev,
@@ -83,5 +64,5 @@ export function useSettings(): UseSettings {
     });
   }, []);
 
-  return { state, reload, setTheme, setSidebarCollapsed };
+  return { state, reload, setSidebarCollapsed };
 }

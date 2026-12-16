@@ -1,44 +1,28 @@
 import { vi } from "vitest";
 
-const DARK = "(prefers-color-scheme: dark)";
-
-/**
- * Controllable `window.matchMedia` (jsdom has none). The dark-scheme query follows
- * `setDark`; every other query (the app only asks for a max-width one) follows `setNarrow`.
- */
-export function installMatchMedia(initialDark: boolean, initialNarrow = false) {
-  const values = { dark: initialDark, narrow: initialNarrow };
-  const listeners = {
-    dark: new Set<(e: MediaQueryListEvent) => void>(),
-    narrow: new Set<(e: MediaQueryListEvent) => void>(),
-  };
-  const mediaFor = (query: string) => {
-    const key = query === DARK ? "dark" : "narrow";
-    return {
+/** Controllable `window.matchMedia` (jsdom has none); the app only asks for the narrow-window query. */
+export function installMatchMedia(initialNarrow: boolean) {
+  let matches = initialNarrow;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
       get matches() {
-        return values[key];
+        return matches;
       },
       media: query,
       addEventListener: (_type: "change", listener: (event: MediaQueryListEvent) => void) => {
-        listeners[key].add(listener);
+        listeners.add(listener);
       },
       removeEventListener: (_type: "change", listener: (event: MediaQueryListEvent) => void) => {
-        listeners[key].delete(listener);
+        listeners.delete(listener);
       },
-    };
-  };
-  vi.stubGlobal("matchMedia", vi.fn(mediaFor));
-  const set = (key: "dark" | "narrow", value: boolean) => {
-    values[key] = value;
-    for (const listener of listeners[key]) listener({ matches: value } as MediaQueryListEvent);
-  };
+    })),
+  );
   return {
-    listenerCount: () => listeners.dark.size,
-    setDark(dark: boolean) {
-      set("dark", dark);
-    },
     setNarrow(narrow: boolean) {
-      set("narrow", narrow);
+      matches = narrow;
+      for (const listener of listeners) listener({ matches: narrow } as MediaQueryListEvent);
     },
   };
 }

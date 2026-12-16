@@ -69,7 +69,7 @@ mod contract_tests {
 
     use super::*;
     use crate::error::{ErrorCode, IpcError};
-    use crate::storage::settings::{Settings, Theme};
+    use crate::storage::settings::Settings;
 
     const FIXTURE: &str = include_str!("../../src/shared/ipc/contract.fixture.json");
 
@@ -142,14 +142,13 @@ mod contract_tests {
     #[test]
     fn settings_and_error_match_contract() {
         let settings = serde_json::to_value(Settings {
-            theme: Theme::Dark,
             sidebar_collapsed: true,
         })
         .expect("settings");
         assert_eq!(settings, fixture("settings"));
         let error = serde_json::to_value(IpcError::new(
             ErrorCode::InvalidArgument,
-            "Неподдерживаемая тема \"purple\"",
+            "Неизвестная папка \"temp\"",
         ))
         .expect("error");
         assert_eq!(error, fixture("error"));

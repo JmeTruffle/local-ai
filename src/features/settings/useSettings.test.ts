@@ -15,14 +15,13 @@ describe("useSettings", () => {
   });
 
   it("loads settings under StrictMode", async () => {
-    invokeMock.mockResolvedValue({ theme: "dark", sidebarCollapsed: false });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: true });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     expect(result.current.state.status).toBe("loading");
     await waitFor(() => {
       expect(result.current.state).toEqual({
         status: "ready",
-        settings: { theme: "dark", sidebarCollapsed: false },
-        saving: false,
+        settings: { sidebarCollapsed: true },
         saveError: null,
       });
     });
@@ -38,7 +37,7 @@ describe("useSettings", () => {
         error: { code: "STORAGE_UNAVAILABLE", message: "нет БД" },
       });
     });
-    invokeMock.mockResolvedValue({ theme: "light", sidebarCollapsed: false });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
     act(() => {
       result.current.reload();
     });
@@ -47,28 +46,31 @@ describe("useSettings", () => {
     });
   });
 
-  it("keeps the previous theme and shows the error when saving fails", async () => {
-    invokeMock.mockResolvedValue({ theme: "system", sidebarCollapsed: false });
+  it("shows the sidebar choice at once and reverts it when saving fails", async () => {
+    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
       expect(result.current.state.status).toBe("ready");
     });
-    invokeMock.mockRejectedValue({ code: "STORAGE_FAILURE", message: "disk full" });
+    const save = deferred<unknown>();
+    invokeMock.mockReturnValue(save.promise);
     act(() => {
-      result.current.setTheme("dark");
+      result.current.setSidebarCollapsed(true);
     });
-    await waitFor(() => {
-      expect(result.current.state).toEqual({
-        status: "ready",
-        settings: { theme: "system", sidebarCollapsed: false },
-        saving: false,
-        saveError: { code: "STORAGE_FAILURE", message: "disk full" },
-      });
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: true } });
+    await act(async () => {
+      save.reject({ code: "STORAGE_FAILURE", message: "disk full" });
+      await save.promise.catch(() => undefined);
+    });
+    expect(result.current.state).toEqual({
+      status: "ready",
+      settings: { sidebarCollapsed: false },
+      saveError: { code: "STORAGE_FAILURE", message: "disk full" },
     });
   });
 
   it("ignores a stale save response that arrives after a newer one", async () => {
-    invokeMock.mockResolvedValue({ theme: "system", sidebarCollapsed: false });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
       expect(result.current.state.status).toBe("ready");
@@ -78,22 +80,18 @@ describe("useSettings", () => {
     invokeMock.mockReset();
     invokeMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     act(() => {
-      result.current.setTheme("dark");
-      result.current.setTheme("light");
+      result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
     });
     await act(async () => {
-      second.resolve({ theme: "light", sidebarCollapsed: false });
+      second.resolve({ sidebarCollapsed: false });
       await second.promise;
     });
     await act(async () => {
-      first.resolve({ theme: "dark", sidebarCollapsed: false });
+      first.resolve({ sidebarCollapsed: true });
       await first.promise;
     });
-    expect(result.current.state).toMatchObject({
-      status: "ready",
-      settings: { theme: "light", sidebarCollapsed: false },
-      saving: false,
-    });
+    expect(result.current.state).toMatchObject({ status: "ready", settings: { sidebarCollapsed: false } });
   });
 
   it("does not update state after unmount", async () => {
@@ -103,7 +101,7 @@ describe("useSettings", () => {
     const { result, unmount } = renderHook(() => useSettings(), { reactStrictMode: true });
     unmount();
     await act(async () => {
-      pending.resolve({ theme: "dark", sidebarCollapsed: false });
+      pending.resolve({ sidebarCollapsed: false });
       await pending.promise;
     });
     expect(result.current.state.status).toBe("loading");

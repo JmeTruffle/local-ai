@@ -56,15 +56,13 @@ function overview(state: RuntimeSnapshot["state"]) {
 /** Commands the shell calls on start, with a stopped model and no update. */
 function route(overrides: Partial<Record<string, Handler>> = {}) {
   const handlers: Record<string, Handler> = {
-    get_settings: () => Promise.resolve({ theme: "light", sidebarCollapsed: false }),
+    get_settings: () => Promise.resolve({ sidebarCollapsed: false }),
     runtime_overview: () => Promise.resolve(overview({ state: "stopped" })),
     updater_status: () => Promise.resolve(idleUpdate),
     get_app_info: () => Promise.resolve(contract.appInfoReady),
     storage_usage: () => Promise.resolve(contract.storageUsage),
     set_sidebar_collapsed: (args) =>
-      Promise.resolve({ theme: "light", sidebarCollapsed: (args as { collapsed: boolean }).collapsed }),
-    set_theme: (args) =>
-      Promise.resolve({ theme: (args as { theme: string }).theme, sidebarCollapsed: false }),
+      Promise.resolve({ sidebarCollapsed: (args as { collapsed: boolean }).collapsed }),
     open_folder: () => Promise.resolve(null),
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
     ...overrides,
@@ -177,7 +175,7 @@ describe("App", () => {
 
     it("restores the stored collapsed state on start", async () => {
       installMatchMedia(false);
-      route({ get_settings: () => Promise.resolve({ theme: "dark", sidebarCollapsed: true }) });
+      route({ get_settings: () => Promise.resolve({ sidebarCollapsed: true }) });
       renderApp();
       expect(await screen.findByRole("button", { name: "Развернуть боковую панель (Ctrl+B)" })).toBeTruthy();
     });
@@ -196,7 +194,7 @@ describe("App", () => {
     });
 
     it("collapses in a narrow window without changing the stored choice", async () => {
-      const media = installMatchMedia(false, true);
+      const media = installMatchMedia(true);
       route();
       const user = userEvent.setup();
       renderApp();
@@ -239,17 +237,16 @@ describe("App", () => {
       await user.click(await screen.findByRole("button", { name: /^Настройки/ }));
     }
 
-    it("changes the theme and applies it", async () => {
+    it("offers no theme choice: the app is dark only", async () => {
       route();
       const user = userEvent.setup();
       renderApp();
       await openSettings(user);
-      await user.click(await screen.findByRole("radio", { name: "Тёмная" }));
-      await waitFor(() => {
-        expect(screen.getByRole("radio", { name: "Тёмная" }).getAttribute("aria-checked")).toBe("true");
-      });
-      expect(calls("set_theme").at(-1)?.[1]).toEqual({ theme: "dark" });
-      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(await screen.findByRole("region", { name: "Хранение данных" })).toBeTruthy();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(screen.queryByText("Оформление")).toBeNull();
+      expect(screen.queryByText(/Тема/)).toBeNull();
+      expect(invokeMock.mock.calls.some(([name]) => name === "set_theme")).toBe(false);
     });
 
     it("shows the real data folder, its size and the migration source, and opens the folder", async () => {

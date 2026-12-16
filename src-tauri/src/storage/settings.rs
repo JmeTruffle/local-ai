@@ -1,70 +1,24 @@
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::StorageError;
 
-const THEME_KEY: &str = "theme";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    System,
-    Dark,
-    Light,
-}
-
-impl Theme {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Dark => "dark",
-            Self::Light => "light",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "system" => Some(Self::System),
-            "dark" => Some(Self::Dark),
-            "light" => Some(Self::Light),
-            _ => None,
-        }
-    }
-}
+/// The theme choice of v0.1.0–v0.2.1 ("system" | "light" | "dark"). Since
+/// v0.2.2 the app is dark only: the stored row is no longer read or written
+/// and is left as it is, so an update touches no user data.
+#[cfg(test)]
+pub const LEGACY_THEME_KEY: &str = "theme";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
-    pub theme: Theme,
     /// Sidebar collapsed by the user (button or Ctrl+B); restored on start.
     pub sidebar_collapsed: bool,
 }
 
 pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            params![THEME_KEY],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let theme = match stored {
-        None => Theme::default(),
-        Some(value) => Theme::parse(&value).ok_or_else(|| StorageError::InvalidStoredValue {
-            key: THEME_KEY,
-            value,
-        })?,
-    };
     let sidebar_collapsed = get_flag(conn, SIDEBAR_COLLAPSED_KEY, false)?;
-    Ok(Settings {
-        theme,
-        sidebar_collapsed,
-    })
-}
-
-pub fn save_theme(conn: &Connection, theme: Theme) -> Result<(), StorageError> {
-    set_value(conn, THEME_KEY, theme.as_str())
+    Ok(Settings { sidebar_collapsed })
 }
 
 pub fn save_sidebar_collapsed(conn: &Connection, collapsed: bool) -> Result<(), StorageError> {
@@ -162,37 +116,20 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_system_theme_when_nothing_stored() {
-        let conn = memory_db();
-        assert_eq!(load(&conn).expect("load").theme, Theme::System);
-    }
-
-    #[test]
-    fn theme_round_trips_and_overwrites() {
-        let conn = memory_db();
-        for theme in [Theme::Dark, Theme::Light, Theme::System] {
-            save_theme(&conn, theme).expect("save");
-            assert_eq!(load(&conn).expect("load").theme, theme);
+    fn theme_left_by_older_versions_is_ignored_and_kept() {
+        for stored in ["light", "system", "dark", "purple"] {
+            let conn = memory_db();
+            set_value(&conn, LEGACY_THEME_KEY, stored).expect("insert");
+            set_value(&conn, SIDEBAR_COLLAPSED_KEY, "true").expect("insert");
+            let loaded = load(&conn).expect("an old or broken theme must not block settings");
+            assert!(loaded.sidebar_collapsed, "{stored}");
+            save_sidebar_collapsed(&conn, false).expect("save");
+            assert_eq!(
+                get_value(&conn, LEGACY_THEME_KEY).expect("get").as_deref(),
+                Some(stored),
+                "the old row is not rewritten or deleted"
+            );
         }
-        let rows: i64 = conn
-            .query_row("SELECT count(*) FROM settings", [], |r| r.get(0))
-            .expect("count");
-        assert_eq!(rows, 1);
-    }
-
-    #[test]
-    fn unsupported_stored_value_is_an_error_not_a_silent_default() {
-        let conn = memory_db();
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('theme', 'purple')",
-            [],
-        )
-        .expect("insert");
-        let error = load(&conn).expect_err("must fail");
-        assert!(
-            matches!(error, StorageError::InvalidStoredValue { key: "theme", ref value } if value == "purple"),
-            "{error:?}"
-        );
     }
 
     #[test]
@@ -205,13 +142,5 @@ mod tests {
         assert!(!load(&conn).expect("load").sidebar_collapsed);
         set_value(&conn, SIDEBAR_COLLAPSED_KEY, "1").expect("set");
         assert!(load(&conn).is_err(), "garbage is reported, not ignored");
-    }
-
-    #[test]
-    fn parse_accepts_only_known_lowercase_values() {
-        assert_eq!(Theme::parse("dark"), Some(Theme::Dark));
-        for invalid in ["", "Dark", "DARK", " dark", "auto"] {
-            assert_eq!(Theme::parse(invalid), None, "{invalid:?}");
-        }
     }
 }

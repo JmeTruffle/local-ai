@@ -6,7 +6,6 @@
   "permissions": [
     "allow-get-app-info",
     "allow-get-settings",
-    "allow-set-theme",
     "allow-set-sidebar-collapsed",
     "allow-storage-usage",
     "allow-open-folder",

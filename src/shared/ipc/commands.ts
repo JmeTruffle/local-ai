@@ -10,7 +10,6 @@ import {
   type IpcResult,
   type Settings,
   type StorageUsage,
-  type Theme,
   parseAppInfo,
   parseSettings,
   parseStorageUsage,
@@ -52,10 +51,6 @@ export function getAppInfo(): Promise<IpcResult<AppInfo>> {
 
 export function getSettings(): Promise<IpcResult<Settings>> {
   return call("get_settings", parseSettings);
-}
-
-export function setTheme(theme: Theme): Promise<IpcResult<Settings>> {
-  return call("set_theme", parseSettings, { theme });
 }
 
 export function setSidebarCollapsed(collapsed: boolean): Promise<IpcResult<Settings>> {

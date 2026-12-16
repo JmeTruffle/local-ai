@@ -1,39 +1,17 @@
 @import "tailwindcss";
 
-/* Class-based dark mode: the app resolves system/dark/light and sets `.dark` on <html>. */
-@custom-variant dark (&:where(.dark, .dark *));
-
 /*
- * Design tokens (.claude/rules/design.md). Neutral scale without tint for surfaces,
+ * Design tokens (.claude/rules/design.md). The app has one permanent dark theme
+ * (owner decision 2026-12-16). `color-scheme: dark` gives built-in form controls
+ * and scrollbars their dark look; the title bar and WebView2 menus follow the
+ * window theme in tauri.conf.json. Neutral scale without tint for surfaces,
  * borders and text; one calm blue-grey accent for focus, selection and links;
  * muted semantic colours for states, always paired with text or an icon.
  */
 :root {
-  color-scheme: light;
-  --background: oklch(0.995 0 0);
-  --foreground: oklch(0.2 0 0);
-  --muted: oklch(0.955 0 0);
-  --muted-foreground: oklch(0.47 0 0);
-  --border: oklch(0.912 0 0);
-  --input: oklch(0.87 0 0);
-  --primary: oklch(0.22 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --accent: oklch(0.5 0.06 250);
-  --accent-subtle: oklch(0.95 0.012 250);
-  --ring: oklch(0.55 0.08 250);
-  --sidebar: oklch(0.963 0 0);
-  --sidebar-border: oklch(0.912 0 0);
-  --success: oklch(0.52 0.12 150);
-  --warning: oklch(0.56 0.12 70);
-  --destructive: oklch(0.55 0.19 27);
-  --info: oklch(0.52 0.1 245);
-  --scrollbar: oklch(0.8 0 0);
-  --scrollbar-hover: oklch(0.65 0 0);
-}
-
-.dark {
   color-scheme: dark;
-  --background: oklch(0.218 0 0);
+  /* Same value as the window and WebView2 background in tauri.conf.json (checked by a Rust test). */
+  --background: #1b1b1b;
   --foreground: oklch(0.93 0 0);
   --muted: oklch(0.27 0 0);
   --muted-foreground: oklch(0.71 0 0);
@@ -148,13 +126,5 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  /* Until the stored theme is loaded, follow the OS to avoid a light flash. */
-  html:not(.light):not(.dark) {
-    color-scheme: dark;
-    background: oklch(0.218 0 0);
   }
 }

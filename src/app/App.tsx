@@ -6,7 +6,6 @@ import { ModelsPage } from "@/features/models/ModelsPage";
 import { useElapsed } from "@/features/runtime/useElapsed";
 import { useRuntime } from "@/features/runtime/useRuntime";
 import { SettingsPage } from "@/features/settings/SettingsPage";
-import { useAppliedTheme } from "@/features/settings/useAppliedTheme";
 import { useSettings } from "@/features/settings/useSettings";
 import { useUpdater } from "@/features/updates/useUpdater";
 
@@ -19,7 +18,6 @@ export function App() {
   const rt = useRuntime();
   const updater = useUpdater();
   const ready = settings.state.status === "ready" ? settings.state.settings : null;
-  useAppliedTheme(ready?.theme ?? null);
   const sidebar = useSidebar(ready?.sidebarCollapsed ?? null, settings.setSidebarCollapsed);
 
   const runtime = rt.view.status === "ready" ? rt.view.runtime : null;
