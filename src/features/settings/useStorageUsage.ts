@@ -32,10 +32,13 @@ export function useStorageUsage(): StorageUsageState & { refresh: () => void } {
     };
   }, [token]);
 
+  const measuring = state.measuring;
   const refresh = useCallback(() => {
+    // One request at a time from this view; Rust also shares a running walk.
+    if (measuring) return;
     setState((prev) => ({ ...prev, measuring: true }));
     setToken((t) => t + 1);
-  }, []);
+  }, [measuring]);
 
   return { ...state, refresh };
 }

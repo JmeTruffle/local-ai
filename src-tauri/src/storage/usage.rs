@@ -4,7 +4,8 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -34,6 +35,39 @@ pub fn measure(root: &Path) -> StorageUsage {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
         migrated_from: migrated_from(root),
+    }
+}
+
+/// Allows one walk of the data folder at a time. A request that arrives while
+/// a walk is running waits for it and gets its result instead of starting a
+/// second, duplicate walk; a request after it finished walks again.
+pub struct SingleScan {
+    last: Mutex<Option<(Instant, StorageUsage)>>,
+}
+
+impl SingleScan {
+    pub const fn new() -> Self {
+        Self {
+            last: Mutex::new(None),
+        }
+    }
+
+    pub fn measure(&self, root: &Path) -> StorageUsage {
+        self.run(|| measure(root))
+    }
+
+    fn run(&self, scan: impl FnOnce() -> StorageUsage) -> StorageUsage {
+        let requested = Instant::now();
+        // A panic in an earlier walk leaves no partial state worth refusing.
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((finished, usage)) = last.as_ref()
+            && *finished >= requested
+        {
+            return usage.clone();
+        }
+        let usage = scan();
+        *last = Some((Instant::now(), usage.clone()));
+        usage
     }
 }
 
@@ -81,6 +115,52 @@ fn migrated_from(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    #[test]
+    fn concurrent_requests_share_one_walk_and_a_later_request_walks_again() {
+        let scans = Arc::new(SingleScan::new());
+        let walks = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(4));
+        let fake = |walks: &AtomicUsize| {
+            let n = walks.fetch_add(1, Ordering::SeqCst) as u64 + 1;
+            std::thread::sleep(Duration::from_millis(200));
+            StorageUsage {
+                data_dir: "data".into(),
+                bytes: n,
+                files: n,
+                incomplete: false,
+                computed_at_ms: n,
+                migrated_from: None,
+            }
+        };
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (scans, walks, start) = (scans.clone(), walks.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    scans.run(|| fake(&walks)).bytes
+                })
+            })
+            .collect();
+        let results: Vec<u64> = threads
+            .into_iter()
+            .map(|t| t.join().expect("join"))
+            .collect();
+        assert_eq!(
+            walks.load(Ordering::SeqCst),
+            1,
+            "no parallel duplicate walks"
+        );
+        assert_eq!(results, vec![1; 4]);
+        assert_eq!(
+            scans.run(|| fake(&walks)).bytes,
+            2,
+            "a new request gets fresh data"
+        );
+    }
 
     #[test]
     fn counts_files_in_nested_folders() {

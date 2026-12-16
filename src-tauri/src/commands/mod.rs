@@ -62,6 +62,9 @@ pub async fn set_sidebar_collapsed(
     .await
 }
 
+/// One walk of the data folder at a time, shared by overlapping requests.
+static USAGE_SCAN: usage::SingleScan = usage::SingleScan::new();
+
 /// Size of the data folder; walks the folder on a blocking thread.
 #[tauri::command]
 pub async fn storage_usage(state: State<'_, SharedState>) -> Result<StorageUsage, IpcError> {
@@ -69,7 +72,7 @@ pub async fn storage_usage(state: State<'_, SharedState>) -> Result<StorageUsage
         let paths = s.paths.as_ref().ok_or_else(|| {
             IpcError::new(ErrorCode::FolderUnavailable, "Папка данных не определена")
         })?;
-        Ok(usage::measure(paths.root()))
+        Ok(USAGE_SCAN.measure(paths.root()))
     })
     .await
 }

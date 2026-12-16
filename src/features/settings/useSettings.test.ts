@@ -46,52 +46,104 @@ describe("useSettings", () => {
     });
   });
 
-  it("shows the sidebar choice at once and reverts it when saving fails", async () => {
-    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
-    const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
+  async function ready(collapsed: boolean) {
+    invokeMock.mockResolvedValue({ sidebarCollapsed: collapsed });
+    const hook = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
-      expect(result.current.state.status).toBe("ready");
+      expect(hook.result.current.state.status).toBe("ready");
     });
-    const save = deferred<unknown>();
-    invokeMock.mockReturnValue(save.promise);
+    invokeMock.mockReset();
+    return hook;
+  }
+
+  /** Backend whose saves finish only when the test says so, like a slow disk. */
+  function slowBackend() {
+    const pending: { value: boolean; done: ReturnType<typeof deferred<unknown>> }[] = [];
+    invokeMock.mockImplementation((command: string, args?: unknown) => {
+      expect(command).toBe("set_sidebar_collapsed");
+      const done = deferred<unknown>();
+      pending.push({ value: (args as { collapsed: boolean }).collapsed, done });
+      return done.promise;
+    });
+    return pending;
+  }
+
+  it("sends rapid toggles one at a time so the stored value is the last action", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
     act(() => {
       result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
+      result.current.setSidebarCollapsed(true);
+      result.current.setSidebarCollapsed(false);
     });
-    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: true } });
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    expect(pending.map((p) => p.value)).toEqual([true]);
     await act(async () => {
-      save.reject({ code: "STORAGE_FAILURE", message: "disk full" });
-      await save.promise.catch(() => undefined);
+      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      await pending[0]?.done.promise;
     });
+    // The second save starts only after the first ended and carries the latest choice.
+    expect(pending.map((p) => p.value)).toEqual([true, false]);
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    await act(async () => {
+      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      await pending[1]?.done.promise;
+    });
+    expect(pending).toHaveLength(2);
     expect(result.current.state).toEqual({
       status: "ready",
       settings: { sidebarCollapsed: false },
+      saveError: null,
+    });
+  });
+
+  it("restores the last stored value when the final save fails", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
+    act(() => {
+      result.current.setSidebarCollapsed(true);
+    });
+    await act(async () => {
+      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      await pending[0]?.done.promise;
+    });
+    act(() => {
+      result.current.setSidebarCollapsed(false);
+    });
+    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    await act(async () => {
+      pending[1]?.done.reject({ code: "STORAGE_FAILURE", message: "disk full" });
+      await pending[1]?.done.promise.catch(() => undefined);
+    });
+    expect(result.current.state).toEqual({
+      status: "ready",
+      settings: { sidebarCollapsed: true },
       saveError: { code: "STORAGE_FAILURE", message: "disk full" },
     });
   });
 
-  it("ignores a stale save response that arrives after a newer one", async () => {
-    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
-    const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
-    await waitFor(() => {
-      expect(result.current.state.status).toBe("ready");
-    });
-    const first = deferred<unknown>();
-    const second = deferred<unknown>();
-    invokeMock.mockReset();
-    invokeMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  it("keeps going with the newest choice when an earlier save fails", async () => {
+    const { result } = await ready(false);
+    const pending = slowBackend();
     act(() => {
       result.current.setSidebarCollapsed(true);
       result.current.setSidebarCollapsed(false);
     });
     await act(async () => {
-      second.resolve({ sidebarCollapsed: false });
-      await second.promise;
+      pending[0]?.done.reject({ code: "STORAGE_FAILURE", message: "busy" });
+      await pending[0]?.done.promise.catch(() => undefined);
     });
+    expect(pending.map((p) => p.value)).toEqual([true, false]);
     await act(async () => {
-      first.resolve({ sidebarCollapsed: true });
-      await first.promise;
+      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      await pending[1]?.done.promise;
     });
-    expect(result.current.state).toMatchObject({ status: "ready", settings: { sidebarCollapsed: false } });
+    expect(result.current.state).toEqual({
+      status: "ready",
+      settings: { sidebarCollapsed: false },
+      saveError: null,
+    });
   });
 
   it("does not update state after unmount", async () => {
