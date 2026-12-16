@@ -27,6 +27,21 @@ const COMMANDS: &[&str] = &[
     "updater_set_token",
     "updater_clear_token",
     "app_restart",
+    "set_last_conversation",
+    "chat_list",
+    "chat_search",
+    "chat_open",
+    "chat_load_earlier",
+    "chat_rename",
+    "chat_delete",
+    "chat_send",
+    "chat_edit",
+    "chat_regenerate",
+    "chat_select_version",
+    "chat_cancel",
+    "chat_active",
+    "chat_context",
+    "open_external_url",
 ];
 
 fn main() {

@@ -34,6 +34,23 @@ pub fn set_sidebar_collapsed(state: &AppState, collapsed: bool) -> Result<Settin
         .map_err(storage_error)
 }
 
+/// Remembers the open conversation (`None`: a new, unsaved chat).
+pub fn set_last_conversation(state: &AppState, id: Option<i64>) -> Result<Settings, IpcError> {
+    if id.is_some_and(|id| id <= 0) {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            "Недопустимый идентификатор",
+        ));
+    }
+    let storage = state.storage().ok_or_else(unavailable)?;
+    storage
+        .with_conn(|conn| {
+            settings::save_last_conversation(conn, id)?;
+            settings::load(conn)
+        })
+        .map_err(storage_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

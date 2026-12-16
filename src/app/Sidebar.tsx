@@ -8,7 +8,7 @@ import { modelName, stateLine, stateTone } from "@/features/runtime/format";
 import { StatusDot } from "@/features/runtime/StatusDot";
 import type { UseRuntime } from "@/features/runtime/useRuntime";
 
-export type Page = "models" | "settings";
+export type Page = "chat" | "models" | "settings";
 
 type NavProps = {
   icon: ReactNode;
@@ -109,7 +109,10 @@ export function Sidebar({
   rt,
   elapsed,
   updateAvailable,
+  history,
 }: {
+  /** Chat navigation and history (stage 3), between the header and the bottom block. */
+  history: ReactNode;
   page: Page;
   onNavigate: (page: Page) => void;
   collapsed: boolean;
@@ -144,23 +147,22 @@ export function Sidebar({
           <TooltipContent side="right">{toggleLabel}</TooltipContent>
         </Tooltip>
       </div>
-      <div className="mt-2 grid gap-0.5">
+      <div className="mt-2 flex min-h-0 flex-1 flex-col">{history}</div>
+      <div className="grid gap-0.5 border-t border-sidebar-border pt-2">
+        <RuntimeStatus
+          rt={rt}
+          elapsed={elapsed}
+          collapsed={collapsed}
+          onOpen={() => {
+            onNavigate("models");
+          }}
+        />
         <NavButton
           icon={<Boxes {...ICON} />}
           label="Модели"
           active={page === "models"}
           collapsed={collapsed}
           onClick={() => {
-            onNavigate("models");
-          }}
-        />
-      </div>
-      <div className="mt-auto grid gap-0.5 border-t border-sidebar-border pt-2">
-        <RuntimeStatus
-          rt={rt}
-          elapsed={elapsed}
-          collapsed={collapsed}
-          onOpen={() => {
             onNavigate("models");
           }}
         />

@@ -234,6 +234,16 @@ async fn start_reaches_ready_with_verified_server_and_stop_confirms_exit() {
     assert!(ready.build.as_ref().is_some_and(|b| b.build == Some(12368)));
     let pid = ready_pid(&ready);
 
+    // Chat gets the endpoint of this generation, with the kept key.
+    let active = sup.active_generation();
+    let endpoint = sup.endpoint().await.expect("endpoint").expect("ready");
+    assert_eq!(*active.borrow(), Some(endpoint.generation));
+    assert_eq!(endpoint.generation, ready.generation);
+    assert_eq!(endpoint.port, fx.port);
+    assert_eq!(endpoint.ctx_size, Some(8192));
+    assert_eq!(endpoint.profile_id.as_deref(), Some("bonsai-8k"));
+    assert!(endpoint.api_key.is_some());
+
     let tail = sup.log_tail();
     assert!(
         tail.iter()
@@ -242,6 +252,10 @@ async fn start_reaches_ready_with_verified_server_and_stop_confirms_exit() {
     );
 
     sup.stop().await.expect("stop");
+    // The subscription changes before stop() returns, so a stream started
+    // on the old endpoint sees it.
+    assert_eq!(*active.borrow(), None);
+    assert!(sup.endpoint().await.expect("endpoint").is_none());
     wait_for(&mut events, "stopped", is_stopped).await;
     assert!(!alive(pid));
     assert!(port_free(fx.port));
@@ -467,6 +481,12 @@ async fn external_server_is_detected_never_gets_the_key_and_survives_disconnect(
         )
     })
     .await;
+    let endpoint = sup.endpoint().await.expect("endpoint").expect("external");
+    assert!(
+        endpoint.api_key.is_none(),
+        "chat never sends our key to an external server"
+    );
+    assert_eq!(endpoint.port, fx.port);
     assert_eq!(
         sup.start(request(&fx)).await.err(),
         Some(CommandError::ExternalConnected)

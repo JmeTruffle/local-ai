@@ -20,6 +20,17 @@ pub enum ErrorCode {
     FolderUnavailable,
     UpdateInProgress,
     UpdaterUnavailable,
+    RuntimeNotReady,
+    GenerationBusy,
+    GenerationActive,
+    ContextExceeded,
+    RuntimeStopped,
+    ConnectionLost,
+    Timeout,
+    ServerError,
+    ResponseInvalid,
+    ResponseTooLarge,
+    NotFound,
     Internal,
 }
 

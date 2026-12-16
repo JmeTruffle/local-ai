@@ -15,13 +15,13 @@ describe("useSettings", () => {
   });
 
   it("loads settings under StrictMode", async () => {
-    invokeMock.mockResolvedValue({ sidebarCollapsed: true });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: true, lastConversationId: null });
     const { result } = renderHook(() => useSettings(), { reactStrictMode: true });
     expect(result.current.state.status).toBe("loading");
     await waitFor(() => {
       expect(result.current.state).toEqual({
         status: "ready",
-        settings: { sidebarCollapsed: true },
+        settings: { sidebarCollapsed: true, lastConversationId: null },
         saveError: null,
       });
     });
@@ -37,7 +37,7 @@ describe("useSettings", () => {
         error: { code: "STORAGE_UNAVAILABLE", message: "нет БД" },
       });
     });
-    invokeMock.mockResolvedValue({ sidebarCollapsed: false });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: false, lastConversationId: null });
     act(() => {
       result.current.reload();
     });
@@ -47,7 +47,7 @@ describe("useSettings", () => {
   });
 
   async function ready(collapsed: boolean) {
-    invokeMock.mockResolvedValue({ sidebarCollapsed: collapsed });
+    invokeMock.mockResolvedValue({ sidebarCollapsed: collapsed, lastConversationId: null });
     const hook = renderHook(() => useSettings(), { reactStrictMode: true });
     await waitFor(() => {
       expect(hook.result.current.state.status).toBe("ready");
@@ -77,23 +77,27 @@ describe("useSettings", () => {
       result.current.setSidebarCollapsed(true);
       result.current.setSidebarCollapsed(false);
     });
-    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    expect(result.current.state).toMatchObject({
+      settings: { sidebarCollapsed: false, lastConversationId: null },
+    });
     expect(pending.map((p) => p.value)).toEqual([true]);
     await act(async () => {
-      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      pending[0]?.done.resolve({ sidebarCollapsed: true, lastConversationId: null });
       await pending[0]?.done.promise;
     });
     // The second save starts only after the first ended and carries the latest choice.
     expect(pending.map((p) => p.value)).toEqual([true, false]);
-    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    expect(result.current.state).toMatchObject({
+      settings: { sidebarCollapsed: false, lastConversationId: null },
+    });
     await act(async () => {
-      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      pending[1]?.done.resolve({ sidebarCollapsed: false, lastConversationId: null });
       await pending[1]?.done.promise;
     });
     expect(pending).toHaveLength(2);
     expect(result.current.state).toEqual({
       status: "ready",
-      settings: { sidebarCollapsed: false },
+      settings: { sidebarCollapsed: false, lastConversationId: null },
       saveError: null,
     });
   });
@@ -105,20 +109,22 @@ describe("useSettings", () => {
       result.current.setSidebarCollapsed(true);
     });
     await act(async () => {
-      pending[0]?.done.resolve({ sidebarCollapsed: true });
+      pending[0]?.done.resolve({ sidebarCollapsed: true, lastConversationId: null });
       await pending[0]?.done.promise;
     });
     act(() => {
       result.current.setSidebarCollapsed(false);
     });
-    expect(result.current.state).toMatchObject({ settings: { sidebarCollapsed: false } });
+    expect(result.current.state).toMatchObject({
+      settings: { sidebarCollapsed: false, lastConversationId: null },
+    });
     await act(async () => {
       pending[1]?.done.reject({ code: "STORAGE_FAILURE", message: "disk full" });
       await pending[1]?.done.promise.catch(() => undefined);
     });
     expect(result.current.state).toEqual({
       status: "ready",
-      settings: { sidebarCollapsed: true },
+      settings: { sidebarCollapsed: true, lastConversationId: null },
       saveError: { code: "STORAGE_FAILURE", message: "disk full" },
     });
   });
@@ -136,12 +142,12 @@ describe("useSettings", () => {
     });
     expect(pending.map((p) => p.value)).toEqual([true, false]);
     await act(async () => {
-      pending[1]?.done.resolve({ sidebarCollapsed: false });
+      pending[1]?.done.resolve({ sidebarCollapsed: false, lastConversationId: null });
       await pending[1]?.done.promise;
     });
     expect(result.current.state).toEqual({
       status: "ready",
-      settings: { sidebarCollapsed: false },
+      settings: { sidebarCollapsed: false, lastConversationId: null },
       saveError: null,
     });
   });
@@ -153,7 +159,7 @@ describe("useSettings", () => {
     const { result, unmount } = renderHook(() => useSettings(), { reactStrictMode: true });
     unmount();
     await act(async () => {
-      pending.resolve({ sidebarCollapsed: false });
+      pending.resolve({ sidebarCollapsed: false, lastConversationId: null });
       await pending.promise;
     });
     expect(result.current.state.status).toBe("loading");

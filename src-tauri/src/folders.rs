@@ -77,12 +77,74 @@ pub fn open(_path: &std::path::Path) -> Result<(), IpcError> {
     ))
 }
 
+/// Accepts only absolute `http`/`https` links without credentials; the
+/// canonical form returned is what is opened.
+pub fn validate_url(raw: &str) -> Result<String, IpcError> {
+    let invalid = || IpcError::new(ErrorCode::InvalidArgument, "Ссылка не поддерживается");
+    if raw.len() > 4096 {
+        return Err(invalid());
+    }
+    let url = reqwest::Url::parse(raw.trim()).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url.into())
+}
+
+/// Opens a validated link in the default browser through Explorer (a single
+/// argument, no shell).
+#[cfg(windows)]
+pub fn open_url(url: &str) -> Result<(), IpcError> {
+    let windows = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| unavailable("Не найдена папка Windows"))?;
+    std::process::Command::new(windows.join("explorer.exe"))
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|error| unavailable(format!("Не удалось открыть ссылку: {error}")))
+}
+
+#[cfg(not(windows))]
+pub fn open_url(_url: &str) -> Result<(), IpcError> {
+    Err(unavailable(
+        "Открытие ссылок поддерживается только в Windows",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::StorageState;
     use crate::storage::Storage;
     use crate::storage::paths::StoragePaths;
+
+    #[test]
+    fn only_plain_web_links_can_be_opened() {
+        assert_eq!(
+            validate_url(" https://example.test/a b?q=1 ").expect("ok"),
+            "https://example.test/a%20b?q=1"
+        );
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:",
+            "C:\\Windows",
+            "\\\\server\\share",
+            "https://user:pass@example.test/",
+            "http://",
+            "/relative",
+        ] {
+            assert_eq!(
+                validate_url(bad).expect_err(bad).code,
+                ErrorCode::InvalidArgument
+            );
+        }
+    }
 
     #[test]
     fn only_known_folders_are_accepted() {

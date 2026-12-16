@@ -1,0 +1,16 @@
+status=200
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],"created":1797439373,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"П"}}],"created":1797439373,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"оль"}}],"created":1797439373,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"зов"}}],"created":1797439373,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"атель"}}],"created":1797439373,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" прос"}}],"created":1797439374,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"ит"}}],"created":1797439374,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}
+
+data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":" написать"}}],"created":1797439374,"id":"chatcmpl-LlT6PFNIpNOH0Ar4IdeK6ykl7X0MIVz9","model":"Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf","system_fingerprint":"b12368-cefef7c9d","object":"chat.completion.chunk"}

@@ -128,3 +128,77 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Chat (stage 3). Markdown of replies uses the body scale; headings stay small
+ * so a reply never looks like a page. Code highlighting: a few muted token
+ * colours from the palette, no highlight.js theme file.
+ */
+@layer components {
+  .message-row {
+    /* Long chats: off-screen messages skip layout and paint. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+  }
+  .message-highlight {
+    @apply rounded-lg outline-2 outline-offset-4 outline-ring/60;
+  }
+  .markdown {
+    @apply grid gap-3 leading-relaxed break-words;
+  }
+  .markdown :where(h1, h2, h3, h4, h5, h6) {
+    @apply text-heading font-semibold;
+  }
+  .markdown :where(ul) {
+    @apply list-disc pl-5;
+  }
+  .markdown :where(ol) {
+    @apply list-decimal pl-5;
+  }
+  .markdown :where(li + li) {
+    @apply mt-1;
+  }
+  .markdown :where(li > ul, li > ol) {
+    @apply mt-1;
+  }
+  .markdown :where(blockquote) {
+    @apply border-l-2 pl-3 text-muted-foreground;
+  }
+  .markdown :where(hr) {
+    @apply border-t;
+  }
+  .markdown :where(:not(pre) > code) {
+    @apply rounded-md bg-muted px-1 py-0.5 font-mono text-[0.85em];
+  }
+  .markdown :where(table) {
+    @apply w-full border-collapse text-caption tabular-nums;
+  }
+  .markdown :where(th, td) {
+    @apply border px-2 py-1 text-left align-top;
+  }
+  .markdown :where(th) {
+    @apply bg-muted font-semibold;
+  }
+  .markdown :where(input[type="checkbox"]) {
+    @apply mr-1.5 align-middle;
+  }
+  .code-block :where(.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-meta .hljs-keyword) {
+    color: oklch(0.76 0.08 300);
+  }
+  .code-block :where(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol) {
+    color: oklch(0.78 0.1 150);
+  }
+  .code-block :where(.hljs-number, .hljs-literal, .hljs-attr, .hljs-variable, .hljs-template-variable) {
+    color: oklch(0.8 0.1 75);
+  }
+  .code-block :where(.hljs-title, .hljs-section, .hljs-function .hljs-title, .hljs-type, .hljs-class) {
+    color: oklch(0.78 0.09 235);
+  }
+  .code-block :where(.hljs-comment, .hljs-quote, .hljs-meta) {
+    color: var(--muted-foreground);
+    font-style: italic;
+  }
+  .code-block :where(.hljs-deletion) {
+    color: var(--destructive);
+  }
+}

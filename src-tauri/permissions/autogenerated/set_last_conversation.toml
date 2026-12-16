@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-last-conversation"
+description = "Enables the set_last_conversation command without any pre-configured scope."
+commands.allow = ["set_last_conversation"]
+
+[[permission]]
+identifier = "deny-set-last-conversation"
+description = "Denies the set_last_conversation command without any pre-configured scope."
+commands.deny = ["set_last_conversation"]

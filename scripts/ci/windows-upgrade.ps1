@@ -47,6 +47,11 @@ function Snapshot($dir) {
 function Setting($db, $key) {
   python -X utf8 -I -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('select value from settings where key=?',(sys.argv[2],)).fetchone(); print(r[0] if r else '')" $db $key
 }
+function Sql($db, $statements) {
+  # executescript for writes; the last statement's first value is printed for reads.
+  python -X utf8 -I -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); s=sys.argv[2]; r=c.execute(s).fetchone() if s.lstrip().upper().startswith(('SELECT','PRAGMA')) else c.executescript(s); c.commit(); print(r[0] if isinstance(r, tuple) and r else '')" $db $statements
+  if ($LASTEXITCODE -ne 0) { throw "sql failed: $statements" }
+}
 function SetSettings($db, [string[]]$pairs) {
   python -X utf8 -I -c "import sqlite3,sys; a=sys.argv[2:]; c=sqlite3.connect(sys.argv[1]); c.executemany('insert or replace into settings(key,value) values(?,?)', zip(a[::2], a[1::2])); c.commit()" $db @pairs
   if ($LASTEXITCODE -ne 0) { throw 'settings not written' }
@@ -92,6 +97,7 @@ try {
   #    The legacy "theme" row is no longer read by the app and must survive untouched.
   SetSettings $db @('theme', 'light', 'ci.update_marker', 'kept')
   $record = (Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash
+  $schemaBefore = Sql $db 'PRAGMA user_version'
   Run $Update @('/P', '/UPDATE')
   if (-not (AppExe $newDir)) { throw 'update did not install into Z:\LocalAI\App' }
   if (AppExe $defaultDir) { throw 'update installed into the default folder' }
@@ -102,6 +108,20 @@ try {
   if ((Setting $db 'ci.update_marker') -ne 'kept') { throw 'update lost data in Z:\LocalAI\App\data' }
   if ((Get-FileHash "$newDir\data\migrated-from-appdata.txt").Hash -ne $record) { throw 'data migrated again after the update' }
   if (Compare-Object $legacyBefore (Snapshot $legacy | Where-Object { $_ -notlike '\local-ai-data-moved.txt|*' })) { throw 'old AppData data changed by the update' }
+
+  # 5b. v0.3.0 data format (migration 0003, chats): the chat tables are in the kept
+  #     database (added by the update when -First is v0.2.1). A reply left "streaming"
+  #     by a crash becomes "interrupted" on the next start, its saved text intact.
+  if ((Sql $db 'PRAGMA user_version') -ne '3') { throw 'chat migration not applied by the update' }
+  # From v0.2.x (schema 2) the update migrates and keeps a copy of the old database first.
+  if ($schemaBefore -eq '2' -and -not (Test-Path "$newDir\data\backups\local-ai.sqlite3.v2.bak")) { throw 'no backup of the v2 database before the chat migration' }
+  Sql $db "INSERT INTO conversations(id, title, title_source) VALUES (1, 'Проверка обновления', 'auto');
+    INSERT INTO messages(id, conversation_id, role, content, status) VALUES (1, 1, 'user', 'Вопрос', 'complete');
+    INSERT INTO messages(id, conversation_id, parent_id, role, content, status) VALUES (2, 1, 1, 'assistant', 'Частичный ответ', 'streaming')" | Out-Null
+  Remove-Item -Recurse -Force "$newDir\data\webview"
+  StartAndStop (AppExe $newDir).FullName "$newDir\data\webview\EBWebView"
+  if ((Sql $db "SELECT status || '|' || content FROM messages WHERE id = 2") -ne 'interrupted|Частичный ответ') { throw 'interrupted reply not recovered after restart' }
+  if ((Setting $db 'ci.update_marker') -ne 'kept') { throw 'settings lost after the chat migration' }
 
   # 6. Deleting the new data on purpose does not bring back the old copy.
   Remove-Item -Recurse -Force "$newDir\data"
@@ -115,7 +135,7 @@ try {
   Run "$newDir\uninstall.exe" @('/S', '/DELETEAPPDATA', "_?=$newDir")
   if (Test-Path "$newDir\data") { throw 'data kept although deletion was requested' }
   if (Test-Path $legacy) { throw 'old AppData folder kept although deletion was requested' }
-  Write-Output "upgrade checks passed: $(Split-Path -Leaf $First) -> $(Split-Path -Leaf $Update)"
+  Write-Output "upgrade checks passed: $(Split-Path -Leaf $First) (schema $schemaBefore) -> $(Split-Path -Leaf $Update)"
 } finally {
   subst Z: /D
 }

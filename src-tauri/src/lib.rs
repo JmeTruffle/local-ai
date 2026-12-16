@@ -1,4 +1,5 @@
 mod app_info;
+mod chat;
 mod commands;
 mod error;
 mod folders;
@@ -19,7 +20,9 @@ use std::path::PathBuf;
 use tauri::{Emitter, Manager, RunEvent, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+use crate::chat::service::{ChatService, NoticeFn};
 use crate::commands::SupervisorState;
+use crate::commands::chat::ChatState;
 use crate::commands::updater::{AppUpdater, UpdaterState};
 use crate::runtime::supervisor::{EmitFn, Supervisor, SupervisorConfig};
 use crate::state::{AppState, StorageState};
@@ -33,6 +36,11 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 const RUNTIME_EVENT: &str = "runtime-state";
 /// Event carrying every update status change to the main window.
 const UPDATE_EVENT: &str = "update-state";
+/// Event for the start and end of a chat generation (not its tokens).
+const CHAT_EVENT: &str = "chat-generation";
+/// Upper bound for finishing a running chat generation (cancel + final write)
+/// before the runtime is stopped on exit.
+const CHAT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Upper bound for stopping the owned runtime when the app exits; the
 /// supervisor itself waits up to 10 s for confirmed termination.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -147,7 +155,21 @@ pub fn run() {
             });
             let supervisor = Supervisor::spawn(SupervisorConfig::default(), emit);
             let gate = MaintenanceGate::new();
+            recover_chat(&state);
             let state = Arc::new(state);
+            let chat_handle = app.handle().clone();
+            let notice: NoticeFn = Arc::new(move |active| {
+                if let Err(error) = chat_handle.emit_to(MAIN_WINDOW, CHAT_EVENT, active) {
+                    tracing::warn!(%error, "cannot deliver chat generation event");
+                }
+            });
+            let chat = ChatService::new(
+                Arc::clone(&state),
+                supervisor.as_ref().ok().cloned(),
+                Arc::clone(&gate),
+                notice,
+            );
+            app.manage(ChatState(chat));
             if let (Ok(supervisor), Some(request)) =
                 (&supervisor, runtime_service::autostart_request(&state))
             {
@@ -176,6 +198,7 @@ pub fn run() {
             commands::get_app_info,
             commands::get_settings,
             commands::set_sidebar_collapsed,
+            commands::set_last_conversation,
             commands::storage_usage,
             commands::open_folder,
             commands::runtime_overview,
@@ -198,7 +221,21 @@ pub fn run() {
             commands::updater::updater_set_auto_install,
             commands::updater::updater_set_token,
             commands::updater::updater_clear_token,
-            commands::updater::app_restart
+            commands::updater::app_restart,
+            commands::chat::chat_list,
+            commands::chat::chat_search,
+            commands::chat::chat_open,
+            commands::chat::chat_load_earlier,
+            commands::chat::chat_rename,
+            commands::chat::chat_delete,
+            commands::chat::chat_send,
+            commands::chat::chat_edit,
+            commands::chat::chat_regenerate,
+            commands::chat::chat_select_version,
+            commands::chat::chat_cancel,
+            commands::chat::chat_active,
+            commands::chat::chat_context,
+            commands::chat::open_external_url
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -213,6 +250,17 @@ pub fn run() {
             on_exit_requested(handle, &api);
         }
     });
+}
+
+/// Replies left `streaming` by a crash or kill become `interrupted`.
+fn recover_chat(state: &AppState) {
+    if let Some(storage) = state.storage() {
+        match storage.with_conn(crate::chat::store::recover_interrupted) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "interrupted chat replies recovered"),
+            Err(error) => tracing::error!(%error, "chat recovery failed"),
+        }
+    }
 }
 
 /// Creates the update service (ADR 0002) and its schedule. Without a public
@@ -284,6 +332,17 @@ fn on_exit_requested(handle: &tauri::AppHandle, api: &tauri::ExitRequestApi) {
     }
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
+        // The reply is stored before the server goes away.
+        let chat = handle
+            .try_state::<ChatState>()
+            .and_then(|state| state.0.as_ref().ok().cloned());
+        if let Some(chat) = chat
+            && !chat.shutdown(CHAT_SHUTDOWN_TIMEOUT).await
+        {
+            tracing::warn!(
+                "chat generation did not finish before exit; it is recovered as interrupted on next start"
+            );
+        }
         let supervisor = handle
             .try_state::<SupervisorState>()
             .and_then(|state| state.0.as_ref().ok().cloned());
