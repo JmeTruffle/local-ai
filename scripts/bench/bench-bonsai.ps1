@@ -500,9 +500,30 @@ function Start-OwnServer($Install, $Cfg, $Dir, $Smi) {
     }
 }
 
+# nvidia-smi appends to the CSV while we read it, so the last line can be cut
+# mid-number ("8" instead of "8151"). Only lines that end with a newline and
+# parse into five integers are used.
+function Read-GpuSamples($Csv) {
+    try {
+        $fs = [IO.File]::Open($Csv, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+        try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { return @() }
+    $lines = $text.Split("`n")
+    # The final element is either empty (text ended with a newline) or incomplete.
+    $rows = @()
+    for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+        $f = $lines[$i].Trim().Split(",")
+        if ($f.Count -ne 5) { continue }
+        $n = @()
+        $v = 0
+        for ($k = 1; $k -le 4; $k++) { if ([int]::TryParse($f[$k].Trim(), [ref]$v)) { $n += $v } }
+        if ($n.Count -eq 4 -and $n[1] -gt 0) { $rows += [pscustomobject]@{ Used = $n[0]; Total = $n[1]; Util = $n[2]; Temp = $n[3] } }
+    }
+    return $rows
+}
+
 function Get-GpuPeak($Csv) {
-    if (-not (Test-Path -LiteralPath $Csv)) { return $null }
-    $rows = @(Get-Content -LiteralPath $Csv | ForEach-Object { $f = $_.Split(","); if ($f.Count -ge 5) { [pscustomobject]@{ Used = [int]$f[1].Trim(); Total = [int]$f[2].Trim(); Util = [int]$f[3].Trim(); Temp = [int]$f[4].Trim() } } })
+    $rows = @(Read-GpuSamples $Csv)
     if ($rows.Count -eq 0) { return $null }
     return [ordered]@{
         vramPeakMiB = ($rows | Measure-Object Used -Maximum).Maximum
@@ -514,11 +535,9 @@ function Get-GpuPeak($Csv) {
 }
 
 function Get-LastGpuSample($Csv) {
-    try {
-        $line = Get-Content -LiteralPath $Csv -Tail 1 -ErrorAction Stop
-        $f = $line.Split(",")
-        return [pscustomobject]@{ Used = [int]$f[1].Trim(); Total = [int]$f[2].Trim() }
-    } catch { return $null }
+    $rows = @(Read-GpuSamples $Csv)
+    if ($rows.Count -eq 0) { return $null }
+    return $rows[$rows.Count - 1]
 }
 
 # ---------------------------------------------------------------- prompts
