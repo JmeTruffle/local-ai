@@ -43,10 +43,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
-    [ValidateSet("probe", "perf", "quality", "ppl")][string[]]$Suite = @("probe", "perf", "ppl"),
+    [string[]]$Suite = @("probe", "perf", "ppl"),
     [string[]]$Config,
     [string[]]$QualityRuns = @("B16:xhigh", "B16:medium", "B16:none", "M16:xhigh", "Q16:xhigh", "Q32:xhigh"),
-    [ValidateSet("f16", "q8_0", "q4_0")][string[]]$PplKv = @("f16", "q8_0"),
+    [string[]]$PplKv = @("f16", "q8_0"),
     [switch]$AllowRisky,
     [int]$Port = 8090,
     [string]$OutDir,
@@ -64,6 +64,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# "powershell -File" passes "-Config B16,M8" as one string, not an array, so
+# list parameters are split on commas here and validated afterwards.
+function Split-List($Values, $Allowed, $Name) {
+    $list = @($Values | ForEach-Object { "$_" -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($Allowed) { foreach ($v in $list) { if ($Allowed -notcontains $v) { throw "-${Name}: недопустимое значение '$v' (можно: $($Allowed -join ', '))" } } }
+    return , $list
+}
+$Suite = Split-List $Suite @("probe", "perf", "quality", "ppl") "Suite"
+$PplKv = Split-List $PplKv @("f16", "q8_0", "q4_0") "PplKv"
+$QualityRuns = Split-List $QualityRuns $null "QualityRuns"
+if ($Config) { $Config = Split-List $Config $null "Config" }
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
