@@ -73,23 +73,26 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 # f16 64 KiB, q4_0 ~18 KiB; q8_0 follows from its 34/64 block size.
 $KvKiBPerToken = @{ "f16" = 64.0; "q8_0" = 34.0; "q4_0" = 18.0 }
 
-function New-BenchConfig($Id, $Ctx, $Kv, $NMax, $PMin, $Set, $Risky, $CacheRam, $Note) {
+function New-BenchConfig($Id, $Ctx, $Kv, $NMax, $PMin, $Set, $Risky, $CacheRam, $Note, $NoMmap = $false) {
     [pscustomobject]@{
         Id = $Id; Ctx = $Ctx; Kv = $Kv; MtpNMax = $NMax; MtpPMin = $PMin
-        Set = $Set; Risky = $Risky; CacheRam = $CacheRam; Note = $Note
+        Set = $Set; Risky = $Risky; CacheRam = $CacheRam; Note = $Note; NoMmap = $NoMmap
     }
 }
 
 $Catalogue = @(
     (New-BenchConfig "B8"    8192  "f16"  0 $null "core"     $false 0    "профиль Local AI 8K"),
     (New-BenchConfig "B16"   16384 "f16"  0 $null "core"     $false 0    "профиль Local AI 16K"),
+    (New-BenchConfig "M8"    8192  "f16"  3 "0.1" "core"     $false 0    "MTP на 8K"),
     (New-BenchConfig "M16"   16384 "f16"  3 "0.1" "core"     $false 0    "MTP как штатный скрипт Bonsai"),
+    (New-BenchConfig "MQ16"  16384 "q8_0" 3 "0.1" "core"     $false 0    "MTP + KV q8_0 на 16K"),
     (New-BenchConfig "Q16"   16384 "q8_0" 0 $null "core"     $false 0    "KV q8_0 на 16K"),
     (New-BenchConfig "Q32"   32768 "q8_0" 0 $null "core"     $false 0    "кандидат 32K"),
     (New-BenchConfig "M16n2" 16384 "f16"  2 "0"   "extended" $false 0    "MTP: умолчание сборки для CUDA"),
     (New-BenchConfig "M16p0" 16384 "f16"  3 "0"   "extended" $false 0    "MTP: пресет RTX 4090"),
     (New-BenchConfig "MQ32"  32768 "q8_0" 3 "0.1" "extended" $false 0    "32K q8_0 + MTP"),
     (New-BenchConfig "CR16"  16384 "f16"  0 $null "extended" $false 1024 "кеш запросов в RAM 1 ГиБ"),
+    (New-BenchConfig "N16"   16384 "f16"  0 $null "extended" $false 0    "без mmap: веса не держатся в RAM" $true),
     (New-BenchConfig "F32"   32768 "f16"  0 $null "extended" $true  0    "ожидается нехватка VRAM"),
     (New-BenchConfig "Q48q4" 49152 "q4_0" 0 $null "extended" $true  0    "только для отчёта"),
     (New-BenchConfig "Q64q4" 65536 "q4_0" 0 $null "extended" $true  0    "только для отчёта")
@@ -100,7 +103,8 @@ $Catalogue = @(
 function Get-EstimatedVramMiB($Cfg) {
     $kv = $Cfg.Ctx * $KvKiBPerToken[$Cfg.Kv] / 1024.0
     $mtp = 0
-    if ($Cfg.MtpNMax -gt 0) { $mtp = 300 }
+    # Measured 2026-12-19: M16 used ~600 MiB more than B16 after load.
+    if ($Cfg.MtpNMax -gt 0) { $mtp = 600 }
     return [int](7173 - 512 + $kv + $mtp)
 }
 
@@ -306,6 +310,7 @@ function Get-ServerArgs($Install, $Cfg) {
     if ($Cfg.MtpNMax -gt 0) {
         $a += @("--spec-type", "draft-mtp", "--spec-draft-n-max", "$($Cfg.MtpNMax)", "--spec-draft-p-min", $Cfg.MtpPMin)
     }
+    if ($Cfg.NoMmap) { $a += "--no-mmap" }
     return , $a
 }
 
@@ -371,7 +376,7 @@ function Invoke-Chat($Body, [int]$TimeoutSec, $Guard) {
     $Body.stream = $true
     $Body.stream_options = @{ include_usage = $true }
     $result = [ordered]@{ ok = $false; ttftMs = $null; answerMs = $null; totalMs = $null; finishReason = $null
-        usage = $null; timings = $null; error = $null; progressChunks = 0; timingChunks = 0; finalKeys = $null }
+        usage = $null; timings = $null; error = $null; finalKeys = $null }
     $content = New-Object System.Text.StringBuilder
     $reasoning = New-Object System.Text.StringBuilder
     $req = New-Request "POST" "/v1/chat/completions" ([math]::Min($TimeoutSec, 120))
@@ -400,8 +405,7 @@ function Invoke-Chat($Body, [int]$TimeoutSec, $Guard) {
                 if ($data -eq "[DONE]") { $result.ok = ($null -eq $result.error); break }
                 try { $chunk = $data | ConvertFrom-Json } catch { continue }
                 if ($chunk.error) { $result.error = "server: $($chunk.error.message)"; break }
-                if ($chunk.prompt_progress) { $result.progressChunks++ }
-                if ($chunk.timings) { $result.timingChunks++; $result.timings = $chunk.timings }
+                if ($chunk.timings) { $result.timings = $chunk.timings }
                 if ($chunk.usage) { $result.usage = $chunk.usage; $result.finalKeys = @($chunk.PSObject.Properties.Name) }
                 foreach ($choice in @($chunk.choices)) {
                     if (-not $choice) { continue }
@@ -431,6 +435,12 @@ function Invoke-Chat($Body, [int]$TimeoutSec, $Guard) {
     } finally {
         if (-not $result.ok) { try { $req.Abort() } catch { } }
     }
+    # A dropped connection usually means the monitor killed the server or it
+    # crashed; report that instead of a bare network error.
+    if (-not $result.ok -and $Guard -and $result.error -notlike "aborted:*") {
+        $reason = & $Guard
+        if ($reason) { $result.error = "aborted: $reason (запрос: $($result.error))" }
+    }
     $result.totalMs = $watch.ElapsedMilliseconds
     $result.content = $content.ToString()
     $result.reasoning = $reasoning.ToString()
@@ -454,16 +464,14 @@ function Get-RunSummary($R) {
 # ------------------------------------------------------------- the server
 
 $script:Server = $null
-$script:Logger = $null
 
 function Stop-OwnServer {
-    foreach ($name in @("Logger", "Server")) {
-        $p = (Get-Variable -Scope Script -Name $name).Value
-        if ($p -and -not $p.HasExited) {
-            try { $p.Kill(); $p.WaitForExit(15000) | Out-Null } catch { }
-        }
-        Set-Variable -Scope Script -Name $name -Value $null
+    Stop-Monitor
+    $p = $script:Server
+    if ($p -and -not $p.HasExited) {
+        try { $p.Kill(); $p.WaitForExit(15000) | Out-Null } catch { }
     }
+    $script:Server = $null
 }
 
 function Assert-NoOtherServer {
@@ -493,51 +501,74 @@ function Start-OwnServer($Install, $Cfg, $Dir, $Smi) {
         Remove-Item Env:LLAMA_API_KEY -ErrorAction SilentlyContinue
         foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
     }
-    if ($Smi) {
-        $csv = Join-Path $Dir "gpu-$($Cfg.Id).csv"
-        $script:Logger = Start-Process -FilePath $Smi -NoNewWindow -PassThru -ArgumentList `
-            "--query-gpu=timestamp,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits -lms 1000 -f $(Quote-Arg $csv)"
+}
+
+# Resource monitor. A background runspace samples RAM, VRAM and shared GPU
+# memory once a second, also while the server is busy with a long prompt and
+# sends nothing. When a limit is crossed it records the reason and kills the
+# server through the process handle this script started, never by PID lookup.
+$MonitorScript = {
+    param($Sync, $Server, $Smi, $MinRamMiB, $MinVramMiB, $MaxSharedGrowthMiB)
+    while (-not $Sync.Stop) {
+        $row = [ordered]@{ t = (Get-Date).ToString("HH:mm:ss.fff"); ramFreeMiB = $null; vramUsedMiB = $null; vramTotalMiB = $null; utilPct = $null; tempC = $null; sharedMiB = $null }
+        try { $row.ramFreeMiB = [int]((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1024) } catch { }
+        if ($Smi) {
+            try {
+                $f = ("" + (& $Smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits)).Split(",")
+                if ($f.Count -ge 4) { $row.vramUsedMiB = [int]$f[0].Trim(); $row.vramTotalMiB = [int]$f[1].Trim(); $row.utilPct = [int]$f[2].Trim(); $row.tempC = [int]$f[3].Trim() }
+            } catch { }
+        }
+        try {
+            $rows = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Filter "Name LIKE 'pid_$($Server.Id)_%'" -ErrorAction Stop)
+            if ($rows.Count -gt 0 -and $rows[0]) { $row.sharedMiB = [int](($rows | Measure-Object SharedUsage -Sum).Sum / 1MB) }
+        } catch { }
+        [void]$Sync.Samples.Add($row)
+        $reason = $null
+        if ($null -ne $row.ramFreeMiB -and $row.ramFreeMiB -lt $MinRamMiB) { $reason = "мало RAM ($($row.ramFreeMiB) MiB)" }
+        elseif ($null -ne $row.vramTotalMiB -and $row.vramTotalMiB - $row.vramUsedMiB -lt $MinVramMiB) { $reason = "мало VRAM (свободно $($row.vramTotalMiB - $row.vramUsedMiB) MiB)" }
+        elseif ($null -ne $row.sharedMiB -and $null -ne $Sync.SharedBase -and $row.sharedMiB - $Sync.SharedBase -gt $MaxSharedGrowthMiB) { $reason = "рост shared GPU memory на $($row.sharedMiB - $Sync.SharedBase) MiB" }
+        if ($reason -and -not $Sync.Reason) {
+            $Sync.Reason = $reason
+            try { if (-not $Server.HasExited) { $Server.Kill() } } catch { }
+        }
+        Start-Sleep -Milliseconds 1000
     }
 }
 
-# nvidia-smi appends to the CSV while we read it, so the last line can be cut
-# mid-number ("8" instead of "8151"). Only lines that end with a newline and
-# parse into five integers are used.
-function Read-GpuSamples($Csv) {
-    try {
-        $fs = [IO.File]::Open($Csv, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-        try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
-    } catch { return @() }
-    $lines = $text.Split("`n")
-    # The final element is either empty (text ended with a newline) or incomplete.
-    $rows = @()
-    for ($i = 0; $i -lt $lines.Count - 1; $i++) {
-        $f = $lines[$i].Trim().Split(",")
-        if ($f.Count -ne 5) { continue }
-        $n = @()
-        $v = 0
-        for ($k = 1; $k -le 4; $k++) { if ([int]::TryParse($f[$k].Trim(), [ref]$v)) { $n += $v } }
-        if ($n.Count -eq 4 -and $n[1] -gt 0) { $rows += [pscustomobject]@{ Used = $n[0]; Total = $n[1]; Util = $n[2]; Temp = $n[3] } }
-    }
-    return $rows
+$script:Monitor = $null
+
+function Start-Monitor($Smi) {
+    $sync = [hashtable]::Synchronized(@{ Stop = $false; Reason = $null; SharedBase = $null; Samples = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript($MonitorScript).AddArgument($sync).AddArgument($script:Server).AddArgument($Smi).AddArgument([int]($MinFreeRamGiB * 1024)).AddArgument($MinFreeVramMiB).AddArgument($MaxSharedGrowthMiB)
+    $script:Monitor = [pscustomobject]@{ Sync = $sync; Ps = $ps; Handle = $ps.BeginInvoke() }
 }
 
-function Get-GpuPeak($Csv) {
-    $rows = @(Read-GpuSamples $Csv)
+function Stop-Monitor {
+    $m = $script:Monitor
+    if (-not $m) { return }
+    $m.Sync.Stop = $true
+    try { [void]$m.Handle.AsyncWaitHandle.WaitOne(10000); $m.Ps.Dispose() } catch { }
+    $script:Monitor = $null
+}
+
+function Save-MonitorSamples($Sync, $Csv) {
+    $lines = @("time,ramFreeMiB,vramUsedMiB,vramTotalMiB,gpuUtilPct,tempC,sharedGpuMiB")
+    foreach ($r in @($Sync.Samples)) { $lines += (@($r.t, $r.ramFreeMiB, $r.vramUsedMiB, $r.vramTotalMiB, $r.utilPct, $r.tempC, $r.sharedMiB) -join ",") }
+    [System.IO.File]::WriteAllLines($Csv, $lines)
+}
+
+function Get-MonitorSummary($Sync) {
+    $rows = @($Sync.Samples)
     if ($rows.Count -eq 0) { return $null }
+    $max = { param($name) $v = @($rows | Where-Object { $null -ne $_[$name] } | ForEach-Object { $_[$name] }); if ($v.Count) { [int]($v | Measure-Object -Maximum).Maximum } else { $null } }
+    $min = { param($name) $v = @($rows | Where-Object { $null -ne $_[$name] } | ForEach-Object { $_[$name] }); if ($v.Count) { [int]($v | Measure-Object -Minimum).Minimum } else { $null } }
     return [ordered]@{
-        vramPeakMiB = ($rows | Measure-Object Used -Maximum).Maximum
-        vramTotalMiB = $rows[0].Total
-        gpuUtilMaxPct = ($rows | Measure-Object Util -Maximum).Maximum
-        tempMaxC = ($rows | Measure-Object Temp -Maximum).Maximum
+        vramPeakMiB = & $max "vramUsedMiB"; vramTotalMiB = & $max "vramTotalMiB"
+        gpuUtilMaxPct = & $max "utilPct"; tempMaxC = & $max "tempC"
+        ramFreeMinMiB = & $min "ramFreeMiB"; sharedGpuMaxMiB = & $max "sharedMiB"
         samples = $rows.Count
     }
-}
-
-function Get-LastGpuSample($Csv) {
-    $rows = @(Read-GpuSamples $Csv)
-    if ($rows.Count -eq 0) { return $null }
-    return $rows[$rows.Count - 1]
 }
 
 # ---------------------------------------------------------------- prompts
@@ -638,8 +669,8 @@ function Invoke-Probe($Cfg, $Guard) {
     $probe.budget.finalChunkKeys = $budget.finalKeys
     if ($budget.timings) { $probe.budget.timingKeys = @($budget.timings.PSObject.Properties.Name) }
 
-    $progress = Invoke-Chat @{ messages = @(@{ role = "user"; content = (Get-PerfPrompts $script:Corpus).P3 }); reasoning_effort = "none"; max_tokens = 16; return_progress = $true; timings_per_token = $true; cache_prompt = $false } $RequestTimeoutSec $Guard
-    $probe.returnProgress = [ordered]@{ ok = $progress.ok; progressChunks = $progress.progressChunks; timingChunks = $progress.timingChunks; error = $progress.error }
+    # return_progress + timings_per_token are not probed: on b12368 that
+    # request crashed the server with a CUDA error (owner run 2026-12-19).
 
     # Context full during generation: prompt close to n_ctx, no max_tokens.
     if ($probe.nCtx) {
@@ -823,7 +854,7 @@ function Main {
         if ($needServer) {
             foreach ($item in $plan) {
                 $cfg = $item.Cfg
-                $entry = [ordered]@{ id = $cfg.Id; ctx = $cfg.Ctx; kv = $cfg.Kv; mtpNMax = $cfg.MtpNMax; mtpPMin = $cfg.MtpPMin; cacheRam = $cfg.CacheRam; note = $cfg.Note; estimateMiB = $item.EstimateMiB }
+                $entry = [ordered]@{ id = $cfg.Id; ctx = $cfg.Ctx; kv = $cfg.Kv; mtpNMax = $cfg.MtpNMax; mtpPMin = $cfg.MtpPMin; cacheRam = $cfg.CacheRam; noMmap = $cfg.NoMmap; note = $cfg.Note; estimateMiB = $item.EstimateMiB }
                 $doPerf = $Suite -contains "perf"
                 $doProbe = $probeCfg -and $probeCfg.Cfg.Id -eq $cfg.Id
                 $doQuality = $qualityModes.ContainsKey($cfg.Id)
@@ -836,20 +867,17 @@ function Main {
                     $entry.status = "skipped: мало свободной RAM до запуска ($($entry.before.memory.ramFreeMiB) MiB)"
                     $report.configs += $entry; $resourceAborts++; & $save; continue
                 }
-                $csv = Join-Path $OutDir "gpu-$($cfg.Id).csv"
+                $csv = Join-Path $OutDir "monitor-$($cfg.Id).csv"
+                $sync = $null
                 $loadWatch = [System.Diagnostics.Stopwatch]::StartNew()
                 try {
                     Start-OwnServer $install $cfg $OutDir $smi
                     $serverPid = $script:Server.Id
-                    $script:SharedBase = $null
+                    Start-Monitor $smi
+                    $sync = $script:Monitor.Sync
                     $guard = {
+                        if ($sync.Reason) { return $sync.Reason }
                         if ($script:Server.HasExited) { return "сервер завершился (код $($script:Server.ExitCode))" }
-                        $free = Get-FreeRamMiB
-                        if ($free -and $free -lt $MinFreeRamGiB * 1024) { return "мало RAM ($free MiB)" }
-                        $g = Get-LastGpuSample $csv
-                        if ($g -and ($g.Total - $g.Used) -lt $MinFreeVramMiB) { return "мало VRAM (свободно $($g.Total - $g.Used) MiB)" }
-                        $shared = Get-SharedGpuMiB $serverPid
-                        if ($null -ne $shared -and $null -ne $script:SharedBase -and ($shared - $script:SharedBase) -gt $MaxSharedGrowthMiB) { return "рост shared GPU memory на $($shared - $script:SharedBase) MiB" }
                         return $null
                     }
                     $ready = $false
@@ -863,8 +891,8 @@ function Main {
                     if (-not $ready) { throw "load: не готов за $LoadTimeoutSec с" }
                     $entry.loadSeconds = [math]::Round($loadWatch.Elapsed.TotalSeconds, 1)
                     Start-Sleep -Seconds 2
-                    $script:SharedBase = Get-SharedGpuMiB $serverPid
-                    $entry.loaded = [ordered]@{ memory = (Get-MemoryState); gpu = (Get-GpuState $smi); sharedGpuServerMiB = $script:SharedBase; server = (Get-ProcessMemory $serverPid) }
+                    $sync.SharedBase = Get-SharedGpuMiB $serverPid
+                    $entry.loaded = [ordered]@{ memory = (Get-MemoryState); gpu = (Get-GpuState $smi); sharedGpuServerMiB = $sync.SharedBase; server = (Get-ProcessMemory $serverPid) }
                     Write-Step ("загружено за {0} с; VRAM {1}/{2} MiB; свободно RAM {3} MiB" -f $entry.loadSeconds, $entry.loaded.gpu.vramUsedMiB, $entry.loaded.gpu.vramTotalMiB, $entry.loaded.memory.ramFreeMiB)
                     $deadline = (Get-Date).AddMinutes($ConfigMinutes)
                     if ($doProbe) { $report.probe = Invoke-Probe $cfg $guard; & $save }
@@ -889,10 +917,11 @@ function Main {
                     $logFile = Join-Path $OutDir "server-$($cfg.Id).log"
                     if (Test-Path -LiteralPath $logFile) { $entry.serverLogTail = @(Get-Content -LiteralPath $logFile -Tail 15) }
                 } finally {
-                    Stop-OwnServer
-                    $entry.gpuPeak = Get-GpuPeak $csv
+                    if ($sync) { $entry.monitor = Get-MonitorSummary $sync }
                     $report.configs += $entry
                     & $save
+                    Stop-OwnServer
+                    if ($sync) { Save-MonitorSamples $sync $csv }
                 }
                 # Let the driver release the memory before the next start.
                 for ($i = 0; $i -lt 20; $i++) {
