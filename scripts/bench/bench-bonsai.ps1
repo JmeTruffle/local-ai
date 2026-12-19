@@ -54,7 +54,7 @@ param(
     [ValidateRange(1, 10)][int]$Repeats = 3,
     [double]$MinFreeRamGiB = 1.5,
     [int]$MinFreeVramMiB = 200,
-    [int]$MaxSharedGrowthMiB = 512,
+    [int]$MaxSharedGrowthMiB = 2048,
     [int]$ConfigMinutes = 15,
     [int]$LoadTimeoutSec = 300,
     [int]$RequestTimeoutSec = 300,
@@ -917,11 +917,15 @@ function Main {
                     $logFile = Join-Path $OutDir "server-$($cfg.Id).log"
                     if (Test-Path -LiteralPath $logFile) { $entry.serverLogTail = @(Get-Content -LiteralPath $logFile -Tail 15) }
                 } finally {
-                    if ($sync) { $entry.monitor = Get-MonitorSummary $sync }
+                    # Stop the monitor before reading its samples: enumerating
+                    # the list while the runspace appends to it throws.
+                    Stop-OwnServer
+                    if ($sync) {
+                        try { $entry.monitor = Get-MonitorSummary $sync; Save-MonitorSamples $sync $csv }
+                        catch { $entry.monitorError = $_.Exception.Message }
+                    }
                     $report.configs += $entry
                     & $save
-                    Stop-OwnServer
-                    if ($sync) { Save-MonitorSamples $sync $csv }
                 }
                 # Let the driver release the memory before the next start.
                 for ($i = 0; $i -lt 20; $i++) {
