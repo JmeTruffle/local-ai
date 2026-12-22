@@ -45,7 +45,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [string[]]$Suite = @("probe", "perf", "ppl"),
     [string[]]$Config,
-    [string[]]$QualityRuns = @("B16:xhigh", "B16:medium", "B16:none", "M16:xhigh", "Q16:xhigh", "Q32:xhigh"),
+    [string[]]$QualityRuns = @("B16:xhigh", "Q16:xhigh", "Q16:medium", "Q16:none", "M8:xhigh"),
     [string[]]$PplKv = @("f16", "q8_0"),
     [switch]$AllowRisky,
     [int]$Port = 8090,
