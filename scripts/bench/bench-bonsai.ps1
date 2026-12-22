@@ -53,6 +53,7 @@ param(
     [ValidateSet("xhigh", "medium", "none")][string]$PerfEffort = "medium",
     [ValidateRange(1, 10)][int]$Repeats = 3,
     [double]$MinFreeRamGiB = 1.5,
+    [int]$MinAvailableRamMiB = 512,
     [int]$MinFreeVramMiB = 200,
     [int]$MaxSharedGrowthMiB = 2048,
     [int]$ConfigMinutes = 15,
@@ -188,12 +189,6 @@ function Get-Cim($Class, $Filter) {
         if ($Filter) { return Get-CimInstance -ClassName $Class -Filter $Filter -ErrorAction Stop }
         return Get-CimInstance -ClassName $Class -ErrorAction Stop
     } catch { return $null }
-}
-
-function Get-FreeRamMiB {
-    $os = Get-Cim "Win32_OperatingSystem"
-    if (-not $os) { return $null }
-    return [int]($os.FreePhysicalMemory / 1024)
 }
 
 function Get-MemoryState {
@@ -534,10 +529,18 @@ function Get-FileTail([string]$Path, [int]$Count) {
 # sends nothing. When a limit is crossed it records the reason and kills the
 # server through the process handle this script started, never by PID lookup.
 $MonitorScript = {
-    param($Sync, $Server, $Smi, $MinRamMiB, $MinVramMiB, $MaxSharedGrowthMiB)
+    param($Sync, $Server, $Smi, $MinRamMiB, $MinAvailMiB, $MinVramMiB, $MaxSharedGrowthMiB)
     while (-not $Sync.Stop) {
-        $row = [ordered]@{ t = (Get-Date).ToString("HH:mm:ss.fff"); ramFreeMiB = $null; vramUsedMiB = $null; vramTotalMiB = $null; utilPct = $null; tempC = $null; sharedMiB = $null }
+        $row = [ordered]@{ t = (Get-Date).ToString("HH:mm:ss.fff"); ramFreeMiB = $null; mappedMiB = $null; vramUsedMiB = $null; vramTotalMiB = $null; utilPct = $null; tempC = $null; sharedMiB = $null }
         try { $row.ramFreeMiB = [int]((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1024) } catch { }
+        # Shareable part of the server's working set: with mmap it is the clean,
+        # file-backed model pages, which Windows can drop under pressure because
+        # the weights already live in VRAM.
+        try {
+            $Server.Refresh()
+            $perf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($Server.Id)" -ErrorAction Stop
+            if ($perf) { $row.mappedMiB = [int][math]::Max(0, ($Server.WorkingSet64 - [int64]$perf.WorkingSetPrivate) / 1MB) }
+        } catch { }
         if ($Smi) {
             try {
                 $f = ("" + (& $Smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits)).Split(",")
@@ -550,7 +553,10 @@ $MonitorScript = {
         } catch { }
         [void]$Sync.Samples.Add($row)
         $reason = $null
-        if ($null -ne $row.ramFreeMiB -and $row.ramFreeMiB -lt $MinRamMiB) { $reason = "мало RAM ($($row.ramFreeMiB) MiB)" }
+        $reclaimable = 0
+        if ($null -ne $row.mappedMiB) { $reclaimable = $row.mappedMiB }
+        if ($null -ne $row.ramFreeMiB -and $row.ramFreeMiB -lt $MinAvailMiB) { $reason = "мало RAM ($($row.ramFreeMiB) MiB свободно)" }
+        elseif ($null -ne $row.ramFreeMiB -and $row.ramFreeMiB + $reclaimable -lt $MinRamMiB) { $reason = "мало RAM ($($row.ramFreeMiB) MiB свободно + $reclaimable MiB отображённой модели)" }
         elseif ($null -ne $row.vramTotalMiB -and $row.vramTotalMiB - $row.vramUsedMiB -lt $MinVramMiB) { $reason = "мало VRAM (свободно $($row.vramTotalMiB - $row.vramUsedMiB) MiB)" }
         elseif ($null -ne $row.sharedMiB -and $null -ne $Sync.SharedBase -and $row.sharedMiB - $Sync.SharedBase -gt $MaxSharedGrowthMiB) { $reason = "рост shared GPU memory на $($row.sharedMiB - $Sync.SharedBase) MiB" }
         if ($reason -and -not $Sync.Reason) {
@@ -563,10 +569,10 @@ $MonitorScript = {
 
 $script:Monitor = $null
 
-function Start-Monitor($Smi) {
+function Start-Monitor($Smi, $Process) {
     $sync = [hashtable]::Synchronized(@{ Stop = $false; Reason = $null; SharedBase = $null; Samples = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
     $ps = [powershell]::Create()
-    [void]$ps.AddScript($MonitorScript).AddArgument($sync).AddArgument($script:Server).AddArgument($Smi).AddArgument([int]($MinFreeRamGiB * 1024)).AddArgument($MinFreeVramMiB).AddArgument($MaxSharedGrowthMiB)
+    [void]$ps.AddScript($MonitorScript).AddArgument($sync).AddArgument($Process).AddArgument($Smi).AddArgument([int]($MinFreeRamGiB * 1024)).AddArgument($MinAvailableRamMiB).AddArgument($MinFreeVramMiB).AddArgument($MaxSharedGrowthMiB)
     $script:Monitor = [pscustomobject]@{ Sync = $sync; Ps = $ps; Handle = $ps.BeginInvoke() }
 }
 
@@ -579,8 +585,8 @@ function Stop-Monitor {
 }
 
 function Save-MonitorSamples($Sync, $Csv) {
-    $lines = @("time,ramFreeMiB,vramUsedMiB,vramTotalMiB,gpuUtilPct,tempC,sharedGpuMiB")
-    foreach ($r in @($Sync.Samples)) { $lines += (@($r.t, $r.ramFreeMiB, $r.vramUsedMiB, $r.vramTotalMiB, $r.utilPct, $r.tempC, $r.sharedMiB) -join ",") }
+    $lines = @("time,ramFreeMiB,serverMappedMiB,vramUsedMiB,vramTotalMiB,gpuUtilPct,tempC,sharedGpuMiB")
+    foreach ($r in @($Sync.Samples)) { $lines += (@($r.t, $r.ramFreeMiB, $r.mappedMiB, $r.vramUsedMiB, $r.vramTotalMiB, $r.utilPct, $r.tempC, $r.sharedMiB) -join ",") }
     [System.IO.File]::WriteAllLines($Csv, $lines)
 }
 
@@ -592,7 +598,7 @@ function Get-MonitorSummary($Sync) {
     return [ordered]@{
         vramPeakMiB = & $max "vramUsedMiB"; vramTotalMiB = & $max "vramTotalMiB"
         gpuUtilMaxPct = & $max "utilPct"; tempMaxC = & $max "tempC"
-        ramFreeMinMiB = & $min "ramFreeMiB"; sharedGpuMaxMiB = & $max "sharedMiB"
+        ramFreeMinMiB = & $min "ramFreeMiB"; serverMappedMaxMiB = & $max "mappedMiB"; sharedGpuMaxMiB = & $max "sharedMiB"
         samples = $rows.Count
     }
 }
@@ -782,17 +788,21 @@ function Invoke-Perplexity($Install, [string]$Kv, $Dir) {
     $log = Join-Path $Dir "ppl-$Kv.log"
     $p = Start-Process -FilePath $Install.Perplexity -ArgumentList (($pplArgs | ForEach-Object { Quote-Arg $_ }) -join " ") -NoNewWindow -PassThru `
         -RedirectStandardOutput "$log.out" -RedirectStandardError $log
+    $null = $p.Handle
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Start-Monitor (Get-NvidiaSmi) $p
+    $sync = $script:Monitor.Sync
     try {
         while (-not $p.HasExited) {
             Start-Sleep -Seconds 2
-            $free = Get-FreeRamMiB
             if ($watch.Elapsed.TotalMinutes -gt $PplTimeoutMin) { $row.error = "timeout"; break }
-            if ($free -and $free -lt $MinFreeRamGiB * 1024) { $row.error = "aborted: low RAM ($free MiB)"; break }
         }
     } finally {
+        Stop-Monitor
         if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(15000) | Out-Null }
     }
+    if ($sync.Reason) { $row.error = "aborted: $($sync.Reason)" }
+    $row.monitor = Get-MonitorSummary $sync
     $row.seconds = [int]$watch.Elapsed.TotalSeconds
     $text = ""
     foreach ($f in @($log, "$log.out")) { if (Test-Path -LiteralPath $f) { $text += [System.IO.File]::ReadAllText($f) } }
@@ -870,7 +880,7 @@ function Main {
 
     $report = [ordered]@{
         schema = 1; script = "bench-bonsai.ps1"; startedAt = (Get-Date).ToString("o"); model = $install.ModelName
-        settings = [ordered]@{ suite = $Suite; perfEffort = $PerfEffort; repeats = $Repeats; minFreeRamGiB = $MinFreeRamGiB; minFreeVramMiB = $MinFreeVramMiB; maxSharedGrowthMiB = $MaxSharedGrowthMiB; configMinutes = $ConfigMinutes }
+        settings = [ordered]@{ suite = $Suite; perfEffort = $PerfEffort; repeats = $Repeats; minFreeRamGiB = $MinFreeRamGiB; minAvailableRamMiB = $MinAvailableRamMiB; minFreeVramMiB = $MinFreeVramMiB; maxSharedGrowthMiB = $MaxSharedGrowthMiB; configMinutes = $ConfigMinutes }
         system = (Get-SystemFacts $smi $install.Exe)
         configs = @(); quality = @(); perplexity = @(); probe = $null
     }
@@ -899,7 +909,7 @@ function Main {
                 try {
                     Start-OwnServer $install $cfg $OutDir $smi
                     $serverPid = $script:Server.Id
-                    Start-Monitor $smi
+                    Start-Monitor $smi $script:Server
                     $sync = $script:Monitor.Sync
                     $guard = {
                         if ($sync.Reason) { return $sync.Reason }
