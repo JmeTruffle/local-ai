@@ -18,7 +18,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::client::{ChatClient, ClientError, MAX_REPLY_BYTES, StreamItem, Target};
+use super::client::{
+    ChatClient, ClientError, MAX_REPLY_BYTES, Reasoning, StreamItem, Target, Timings,
+};
+use super::reasoning::{self, ReasoningMode};
 use super::store::{
     self, Begun, ConversationId, Exchange, MessageId, MessageView, Outcome, ReplyMeta, Role,
     Status, StoreError, Usage,
@@ -98,8 +101,12 @@ pub struct ContextInfo {
     /// The prompt that sending now would make: the active branch as it is
     /// sent to the model (finished, cancelled and interrupted replies with
     /// text) plus the draft as the new user message, with the generation
-    /// prompt. Without a draft, the branch alone.
+    /// prompt. Without a draft, the branch alone. Counted with the mode
+    /// asked for, as it would be sent.
     pub prompt: Option<i64>,
+    /// Modes the server's template accepts (section 6.1); empty: no
+    /// switcher, requests go without a mode.
+    pub reasoning_modes: Vec<ReasoningMode>,
 }
 
 struct Slot {
@@ -109,18 +116,20 @@ struct Slot {
     cancel: watch::Sender<bool>,
 }
 
-/// The last exact count: runtime generation and the messages counted.
+/// The last exact count: runtime generation, mode and the messages counted.
 /// Keyed by the messages themselves, so any change of the branch, of a
 /// reply's text or status (streaming -> finished, cancelled, failed) or of
 /// the draft is a different key; a new runtime generation (other model or
-/// profile) too.
-type PromptKey = (u64, Vec<(Role, String)>);
+/// profile) or another mode (the template differs) too.
+type PromptKey = (u64, Option<ReasoningMode>, Vec<(Role, String)>);
 
 #[derive(Default)]
 struct CountCache {
     prompt: Option<(PromptKey, i64)>,
     /// runtime generation -> n_ctx of an external server.
     external_ctx: Option<(u64, Option<i64>)>,
+    /// runtime generation -> modes the template accepts.
+    modes: Option<(u64, Vec<ReasoningMode>)>,
 }
 
 pub struct ChatService {
@@ -223,7 +232,12 @@ struct Reply {
     reasoning: String,
     finish_reason: Option<String>,
     usage: Option<Usage>,
-    decode_tps: Option<f64>,
+    timings: Timings,
+    /// When the request was sent; TTFT and time to answer count from here.
+    sent_at: Option<Instant>,
+    ttft_ms: Option<i64>,
+    answer_ms: Option<i64>,
+    reasoning_budget: Option<i64>,
     reasoning_started: Option<Instant>,
     reasoning_ms: Option<i64>,
     pending_content: String,
@@ -233,6 +247,16 @@ struct Reply {
 
 impl Reply {
     fn add(&mut self, content: Option<String>, reasoning: Option<String>) -> Result<(), IpcError> {
+        let since_sent = || {
+            self.sent_at
+                .and_then(|at| i64::try_from(at.elapsed().as_millis()).ok())
+        };
+        if self.ttft_ms.is_none() {
+            self.ttft_ms = since_sent();
+        }
+        if content.is_some() && self.answer_ms.is_none() {
+            self.answer_ms = since_sent();
+        }
         if let Some(reasoning) = reasoning {
             self.reasoning_started.get_or_insert_with(Instant::now);
             self.reasoning.push_str(&reasoning);
@@ -285,6 +309,8 @@ struct Job {
     request_id: u64,
     assistant_id: MessageId,
     endpoint: Endpoint,
+    ctx_size: Option<i64>,
+    mode: Option<ReasoningMode>,
     active: watch::Receiver<Option<u64>>,
     cancelled: watch::Receiver<bool>,
     sink: Arc<dyn EventSink>,
@@ -438,6 +464,7 @@ impl ChatService {
     pub async fn start(
         self: &Arc<Self>,
         exchange: Exchange,
+        mode: ReasoningMode,
         sink: Arc<dyn EventSink>,
     ) -> Result<Started, IpcError> {
         validate(&exchange)?;
@@ -476,9 +503,16 @@ impl ChatService {
         };
         let (endpoint, active) = self.endpoint().await?;
         let ctx_size = self.ctx_size(&endpoint).await;
+        let sent_mode = self
+            .reasoning_modes(&endpoint, ctx_size)
+            .await
+            .contains(&mode)
+            .then_some(mode);
         let meta = ReplyMeta {
             model_label: self.model_label(&endpoint).await,
             ctx_size,
+            chosen_mode: mode,
+            sent_mode,
         };
         let begun = self
             .blocking(move |conn| store::begin_exchange(conn, &exchange, &meta))
@@ -508,6 +542,8 @@ impl ChatService {
                     request_id,
                     assistant_id,
                     endpoint,
+                    ctx_size,
+                    mode: sent_mode,
                     active,
                     cancelled,
                     sink,
@@ -523,6 +559,8 @@ impl ChatService {
             request_id,
             assistant_id,
             endpoint,
+            ctx_size,
+            mode,
             mut active,
             mut cancelled,
             sink,
@@ -534,7 +572,7 @@ impl ChatService {
             End::Cancelled
         } else {
             tokio::select! {
-                end = self.stream(request_id, assistant_id, &endpoint, &mut reply, sink.as_ref()) => end,
+                end = self.stream(request_id, assistant_id, (&endpoint, ctx_size, mode), &mut reply, sink.as_ref()) => end,
                 _ = cancelled.wait_for(|c| *c) => End::Cancelled,
                 _ = active.wait_for(|a| *a != Some(generation)) => End::RuntimeStopped,
             }
@@ -562,8 +600,11 @@ impl ChatService {
             finish_reason: reply.finish_reason.take(),
             error_code: error_code.map(code_name),
             usage: reply.usage.take(),
-            decode_tps: reply.decode_tps,
+            timings: std::mem::take(&mut reply.timings),
             reasoning_ms: reply.reasoning_ms,
+            ttft_ms: reply.ttft_ms,
+            answer_ms: reply.answer_ms,
+            reasoning_budget: reply.reasoning_budget,
         };
         let (message, error) = match self
             .blocking(move |conn| store::finish(conn, assistant_id, &outcome))
@@ -586,7 +627,7 @@ impl ChatService {
         self: &Arc<Self>,
         request_id: u64,
         assistant_id: MessageId,
-        endpoint: &Endpoint,
+        (endpoint, ctx_size, mode): (&Endpoint, Option<i64>, Option<ReasoningMode>),
         reply: &mut Reply,
         sink: &dyn EventSink,
     ) -> End {
@@ -601,7 +642,21 @@ impl ChatService {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
-        let mut stream = match self.client.stream(target, &history).await {
+        // Р6: a mode that reasons always gets a budget, so the answer keeps
+        // room. `reasoning_modes` offers such modes only with a known n_ctx.
+        let budget = match (mode, ctx_size) {
+            (Some(mode), Some(n_ctx)) if mode.reasons() => {
+                let prompt = self
+                    .count_prompt(endpoint, Some(mode), history.clone())
+                    .await;
+                reasoning::budget(mode, n_ctx, prompt)
+            }
+            _ => None,
+        };
+        reply.reasoning_budget = budget;
+        reply.sent_at = Some(Instant::now());
+        let request = Reasoning { mode, budget };
+        let mut stream = match self.client.stream(target, &history, request).await {
             Ok(stream) => stream,
             Err(err) => return End::Failed(client_error(&err)),
         };
@@ -622,9 +677,9 @@ impl ChatService {
                         }
                     }
                     Ok(Some(StreamItem::Finish { reason })) => reply.finish_reason = Some(reason),
-                    Ok(Some(StreamItem::Usage { usage, decode_tps })) => {
+                    Ok(Some(StreamItem::Usage { usage, timings })) => {
                         reply.usage = Some(usage);
-                        reply.decode_tps = decode_tps;
+                        reply.timings = timings;
                     }
                     Ok(Some(StreamItem::End) | None) => return End::Completed,
                     Err(err) => return End::Failed(client_error(&err)),
@@ -686,14 +741,18 @@ impl ChatService {
         self: &Arc<Self>,
         conversation_id: Option<ConversationId>,
         draft: String,
+        mode: ReasoningMode,
     ) -> Result<ContextInfo, IpcError> {
         let Ok((endpoint, _)) = self.endpoint().await else {
             return Ok(ContextInfo {
                 limit: None,
                 prompt: None,
+                reasoning_modes: Vec::new(),
             });
         };
         let limit = self.ctx_size(&endpoint).await;
+        let reasoning_modes = self.reasoning_modes(&endpoint, limit).await;
+        let sent_mode = reasoning_modes.contains(&mode).then_some(mode);
         let mut messages = match conversation_id {
             None => Vec::new(),
             Some(id) => {
@@ -707,17 +766,71 @@ impl ChatService {
         let prompt = if messages.is_empty() {
             Some(0)
         } else {
-            self.count_prompt(&endpoint, messages).await
+            self.count_prompt(&endpoint, sent_mode, messages).await
         };
-        Ok(ContextInfo { limit, prompt })
+        Ok(ContextInfo {
+            limit,
+            prompt,
+            reasoning_modes,
+        })
+    }
+
+    /// Modes the server's template accepts, checked once per runtime
+    /// generation without generating (section 6.1): every mode must template
+    /// with HTTP 200 and the three prompts must differ, otherwise the server
+    /// ignores the field and none is offered. Modes that reason need a
+    /// budget, so they also need a known n_ctx. The budget field itself
+    /// (`reasoning_budget_tokens`) was checked on b12368 by the bench probe
+    /// (docs/STAGE4_RESEARCH.md); there is no way to check it without
+    /// generating.
+    async fn reasoning_modes(&self, endpoint: &Endpoint, n_ctx: Option<i64>) -> Vec<ReasoningMode> {
+        if let Some((generation, modes)) = &self.lock_counts().modes
+            && *generation == endpoint.generation
+        {
+            return modes.clone();
+        }
+        let target = Target {
+            port: endpoint.port,
+            api_key: endpoint.api_key.as_deref(),
+        };
+        let probe = [(Role::User, "ping".to_owned())];
+        let mut prompts = Vec::new();
+        for mode in ReasoningMode::ALL {
+            match self.client.apply_template(target, &probe, Some(mode)).await {
+                Ok(prompt) => prompts.push(prompt),
+                Err(ClientError::Connection(_) | ClientError::Timeout) => {
+                    // Not cached: the next call checks again.
+                    return Vec::new();
+                }
+                Err(err) => {
+                    tracing::info!(error = %err, "reasoning modes not supported by the template");
+                    break;
+                }
+            }
+        }
+        let distinct = prompts.len() == ReasoningMode::ALL.len()
+            && prompts[0] != prompts[1]
+            && prompts[1] != prompts[2]
+            && prompts[0] != prompts[2];
+        let modes: Vec<ReasoningMode> = if distinct {
+            ReasoningMode::ALL
+                .into_iter()
+                .filter(|mode| !mode.reasons() || n_ctx.is_some())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.lock_counts().modes = Some((endpoint.generation, modes.clone()));
+        modes
     }
 
     async fn count_prompt(
         &self,
         endpoint: &Endpoint,
+        mode: Option<ReasoningMode>,
         messages: Vec<(Role, String)>,
     ) -> Option<i64> {
-        let key = (endpoint.generation, messages);
+        let key = (endpoint.generation, mode, messages);
         if let Some((cached, tokens)) = &self.lock_counts().prompt
             && *cached == key
         {
@@ -727,7 +840,7 @@ impl ChatService {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
-        let tokens = self.client.count_prompt(target, &key.1).await.ok()?;
+        let tokens = self.client.count_prompt(target, &key.2, mode).await.ok()?;
         self.lock_counts().prompt = Some((key, tokens));
         Some(tokens)
     }
@@ -879,6 +992,15 @@ impl ChatService {
             })
             .await?;
         self.open(conversation_id, None).await
+    }
+
+    pub async fn set_reasoning_mode(
+        self: &Arc<Self>,
+        conversation_id: ConversationId,
+        mode: ReasoningMode,
+    ) -> Result<store::ConversationSummary, IpcError> {
+        self.read(move |conn| store::set_reasoning_mode(conn, conversation_id, mode))
+            .await
     }
 
     pub async fn rename(

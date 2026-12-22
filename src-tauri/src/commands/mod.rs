@@ -66,6 +66,17 @@ pub async fn set_sidebar_collapsed(
 }
 
 #[tauri::command]
+pub async fn settings_set_default_reasoning_mode(
+    state: State<'_, SharedState>,
+    reasoning_mode: crate::chat::reasoning::ReasoningMode,
+) -> Result<Settings, IpcError> {
+    run_blocking(&state, move |s| {
+        settings_service::set_default_reasoning_mode(s, reasoning_mode)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn set_last_conversation(
     state: State<'_, SharedState>,
     conversation_id: Option<i64>,
@@ -329,6 +340,7 @@ mod contract_tests {
                     parallel: 1,
                     cache_ram_mib: 0,
                     port: 8080,
+                    cache_type: crate::runtime::profile::CacheType::F16,
                 }],
                 active_profile_id: "bonsai-8k".into(),
                 autostart: false,

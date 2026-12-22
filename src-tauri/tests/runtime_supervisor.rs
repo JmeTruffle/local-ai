@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use local_ai_lib::runtime::ports;
 use local_ai_lib::runtime::preflight::IssueCode;
-use local_ai_lib::runtime::profile::{ModelProfile, ServerDirs};
+use local_ai_lib::runtime::profile::{CacheType, ModelProfile, ServerDirs};
 use local_ai_lib::runtime::supervisor::{
     CommandError, FailureCode, RuntimeSnapshot, RuntimeState, StartPhase, StartRequest, Supervisor,
     SupervisorConfig,
@@ -98,6 +98,7 @@ fn request(fx: &Fixture) -> StartRequest {
             parallel: 1,
             cache_ram_mib: 0,
             port: fx.port,
+            cache_type: CacheType::F16,
         },
         dirs: ServerDirs {
             work: fx.work_dir.clone(),

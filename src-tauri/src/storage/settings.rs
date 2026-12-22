@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::StorageError;
+use crate::chat::reasoning::ReasoningMode;
 
 /// The theme choice of v0.1.0–v0.2.1 ("system" | "light" | "dark"). Since
 /// v0.2.2 the app is dark only: the stored row is no longer read or written
@@ -16,6 +17,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// Conversation open when the app was closed; reopened on start.
     pub last_conversation_id: Option<i64>,
+    /// Mode of a new chat (owner decision 2026-12-22: «Обычный»).
+    pub default_reasoning_mode: ReasoningMode,
 }
 
 pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
@@ -24,10 +27,21 @@ pub fn load(conn: &Connection) -> Result<Settings, StorageError> {
     let last_conversation_id = get_value(conn, LAST_CONVERSATION_KEY)?
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|id| *id > 0);
+    let default_reasoning_mode = get_value(conn, DEFAULT_REASONING_MODE_KEY)?
+        .and_then(|v| ReasoningMode::parse(&v))
+        .unwrap_or(ReasoningMode::DEFAULT);
     Ok(Settings {
         sidebar_collapsed,
         last_conversation_id,
+        default_reasoning_mode,
     })
+}
+
+pub fn save_default_reasoning_mode(
+    conn: &Connection,
+    mode: ReasoningMode,
+) -> Result<(), StorageError> {
+    set_value(conn, DEFAULT_REASONING_MODE_KEY, mode.as_str())
 }
 
 pub fn save_last_conversation(conn: &Connection, id: Option<i64>) -> Result<(), StorageError> {
@@ -54,6 +68,7 @@ pub const UPDATER_AUTO_INSTALL_KEY: &str = "updater.auto_install";
 pub const SIDEBAR_COLLAPSED_KEY: &str = "ui.sidebar_collapsed";
 pub const UPDATER_LAST_CHECK_KEY: &str = "updater.last_check_at";
 pub const LAST_CONVERSATION_KEY: &str = "ui.last_conversation_id";
+pub const DEFAULT_REASONING_MODE_KEY: &str = "chat.default_reasoning_mode";
 
 pub fn get_value(conn: &Connection, key: &str) -> Result<Option<String>, StorageError> {
     Ok(conn

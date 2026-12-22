@@ -10,7 +10,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::client::ChatClient;
+use super::reasoning::{self, ReasoningMode};
 use super::service::{ChatEvent, ChatService, EventSink};
 use super::store::{self, Exchange, Status};
 use crate::error::ErrorCode;
@@ -21,6 +24,8 @@ use crate::updater::gate::MaintenanceGate;
 
 const HISTORY_SSE: &str = include_str!("../../tests/fixtures/llama-chat/stream-history.sse");
 const OVERFLOW: &str = include_str!("../../tests/fixtures/llama-chat/overflow.json");
+const XHIGH_LINE: &str = "<system>Reasoning effort is set to xhigh</system>";
+const EMPTY_THINK: &str = "<think></think>";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -43,6 +48,9 @@ struct Server {
     requests: Arc<Mutex<Vec<serde_json::Value>>>,
     /// Requests whose client went away before the stream ended.
     disconnects: Arc<Mutex<usize>>,
+    /// `/apply-template` applies `reasoning_effort` like the Bonsai
+    /// template; off: an older template that ignores it.
+    template_modes: Arc<AtomicBool>,
 }
 
 fn data_lines(sse: &str) -> Vec<String> {
@@ -60,18 +68,21 @@ async fn serve() -> Server {
         mode: Arc::new(Mutex::new(Mode::Replay)),
         requests: Arc::default(),
         disconnects: Arc::default(),
+        template_modes: Arc::new(AtomicBool::new(true)),
     };
-    let (mode, requests, disconnects) = (
+    let (mode, requests, disconnects, template_modes) = (
         Arc::clone(&server.mode),
         Arc::clone(&server.requests),
         Arc::clone(&server.disconnects),
+        Arc::clone(&server.template_modes),
     );
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let mode = *mode.lock().expect("mode");
             let requests = Arc::clone(&requests);
             let disconnects = Arc::clone(&disconnects);
-            tokio::spawn(handle(stream, mode, requests, disconnects));
+            let modes = template_modes.load(Ordering::SeqCst);
+            tokio::spawn(handle(stream, mode, modes, requests, disconnects));
         }
     });
     server
@@ -80,6 +91,7 @@ async fn serve() -> Server {
 async fn handle(
     stream: TcpStream,
     mode: Mode,
+    template_modes: bool,
     requests: Arc<Mutex<Vec<serde_json::Value>>>,
     disconnects: Arc<Mutex<usize>>,
 ) {
@@ -128,10 +140,24 @@ async fn handle(
                         .collect()
                 })
                 .unwrap_or_default();
-            json(
-                "200 OK",
-                serde_json::json!({ "prompt": prompt }).to_string(),
-            )
+            // Like the Bonsai template: xhigh adds a system line, none an
+            // empty think block, medium nothing; anything else fails.
+            let effort = body["reasoning_effort"].as_str().filter(|_| template_modes);
+            match effort {
+                None | Some("medium") => json(
+                    "200 OK",
+                    serde_json::json!({ "prompt": prompt }).to_string(),
+                ),
+                Some("xhigh") => json(
+                    "200 OK",
+                    serde_json::json!({ "prompt": format!("{XHIGH_LINE}{prompt}") }).to_string(),
+                ),
+                Some("none") => json(
+                    "200 OK",
+                    serde_json::json!({ "prompt": format!("{prompt}{EMPTY_THINK}") }).to_string(),
+                ),
+                Some(_) => json("500 Internal Server Error", "{}".into()),
+            }
         }
         // One token per character: easy to check, never mistaken for real.
         "/tokenize" => {
@@ -273,6 +299,17 @@ impl Harness {
         text: &str,
     ) -> Result<(u64, mpsc::UnboundedReceiver<ChatEvent>, store::Begun), crate::error::IpcError>
     {
+        self.send_in(conversation_id, text, ReasoningMode::Normal)
+            .await
+    }
+
+    async fn send_in(
+        &self,
+        conversation_id: Option<i64>,
+        text: &str,
+        mode: ReasoningMode,
+    ) -> Result<(u64, mpsc::UnboundedReceiver<ChatEvent>, store::Begun), crate::error::IpcError>
+    {
         let (tx, rx) = mpsc::unbounded_channel();
         let started = self
             .chat
@@ -281,6 +318,7 @@ impl Harness {
                     conversation_id,
                     text: text.into(),
                 },
+                mode,
                 Arc::new(Sink(tx)),
             )
             .await?;
@@ -614,14 +652,22 @@ fn fake_prompt(messages: &[(&str, &str)]) -> i64 {
 #[tokio::test(flavor = "multi_thread")]
 async fn context_counts_the_exact_next_request_and_follows_the_branch() {
     let h = harness(true).await;
-    let empty = h.chat.context(None, "привет".into()).await.expect("ctx");
+    let empty = h
+        .chat
+        .context(None, "привет".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
     assert_eq!(
         (empty.limit, empty.prompt),
         (Some(2048), Some(fake_prompt(&[("user", "привет")]))),
         "the draft is counted inside the templated request, not separately"
     );
     assert_eq!(
-        h.chat.context(None, "  ".into()).await.expect("ctx").prompt,
+        h.chat
+            .context(None, "  ".into(), ReasoningMode::Normal)
+            .await
+            .expect("ctx")
+            .prompt,
         Some(0)
     );
 
@@ -639,7 +685,7 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
     }
     let streaming = h
         .chat
-        .context(conversation, String::new())
+        .context(conversation, String::new(), ReasoningMode::Normal)
         .await
         .expect("ctx");
     assert_eq!(streaming.prompt, Some(fake_prompt(&[("user", "q")])));
@@ -647,7 +693,7 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
     let (content, _) = recorded();
     let finished = h
         .chat
-        .context(conversation, String::new())
+        .context(conversation, String::new(), ReasoningMode::Normal)
         .await
         .expect("ctx");
     assert_eq!(
@@ -656,7 +702,7 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
     );
     let with_draft = h
         .chat
-        .context(conversation, "ещё".into())
+        .context(conversation, "ещё".into(), ReasoningMode::Normal)
         .await
         .expect("ctx");
     assert_eq!(
@@ -677,6 +723,7 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
             Exchange::Regenerate {
                 assistant_message_id: begun.assistant_message.id,
             },
+            ReasoningMode::Normal,
             Arc::new(Sink(tx)),
         )
         .await
@@ -684,7 +731,7 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
     collect(&mut rx).await;
     let after = h
         .chat
-        .context(conversation, String::new())
+        .context(conversation, String::new(), ReasoningMode::Normal)
         .await
         .expect("ctx");
     assert_eq!(after.prompt, Some(fake_prompt(&[("user", "q")])));
@@ -696,14 +743,18 @@ async fn context_counts_the_exact_next_request_and_follows_the_branch() {
         .expect("select");
     let back = h
         .chat
-        .context(conversation, String::new())
+        .context(conversation, String::new(), ReasoningMode::Normal)
         .await
         .expect("ctx");
     assert_eq!(back.prompt, finished.prompt);
 
     // Without a server nothing is known, and nothing is guessed.
     h.supervisor.disconnect().await.expect("disconnect");
-    let unknown = h.chat.context(conversation, "x".into()).await.expect("ctx");
+    let unknown = h
+        .chat
+        .context(conversation, "x".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
     assert_eq!((unknown.limit, unknown.prompt), (None, None));
 }
 
@@ -773,6 +824,7 @@ async fn shutdown_refuses_new_requests_and_cancels_a_starting_one() {
                     conversation_id: None,
                     text: "q".into(),
                 },
+                ReasoningMode::Normal,
                 Arc::new(Sink(tx)),
             )
             .await;
@@ -799,4 +851,104 @@ async fn shutdown_refuses_new_requests_and_cancels_a_starting_one() {
     );
     assert!(h.chat.active().is_none());
     assert_eq!(h.gate.active_tasks(), 0);
+}
+
+fn last_request(h: &Harness) -> serde_json::Value {
+    h.server
+        .requests
+        .lock()
+        .expect("requests")
+        .last()
+        .cloned()
+        .expect("a chat request")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn modes_are_checked_sent_with_a_budget_and_stored_with_metrics() {
+    let h = harness(true).await;
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Deep)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning_modes, ReasoningMode::ALL.to_vec());
+    // The count uses the mode: the xhigh line is part of the prompt.
+    let deep_prompt = fake_prompt(&[("user", "q")]) + XHIGH_LINE.chars().count() as i64;
+    assert_eq!(info.prompt, Some(deep_prompt));
+
+    let (_, mut rx, begun) = h
+        .send_in(None, "q", ReasoningMode::Deep)
+        .await
+        .expect("start");
+    let (message, error) = finished(&collect(&mut rx).await);
+    assert!(error.is_none());
+    let message = message.expect("stored");
+    let body = last_request(&h);
+    let expected = reasoning::budget(ReasoningMode::Deep, 2048, Some(deep_prompt));
+    assert_eq!(body["reasoning_effort"], "xhigh");
+    assert_eq!(body["reasoning_budget_tokens"].as_i64(), expected);
+    assert_eq!(message.reasoning_mode, Some(ReasoningMode::Deep));
+    assert_eq!(message.reasoning_budget, expected);
+    // Metrics from the recorded timings and our own clock.
+    assert_eq!(message.prompt_n, Some(82));
+    assert_eq!(message.prompt_ms, Some(25_493));
+    assert!(
+        message
+            .prompt_tps
+            .is_some_and(|v| (v - 3.2165).abs() < 0.001)
+    );
+    assert!(message.ttft_ms.is_some());
+    assert!(message.answer_ms >= message.ttft_ms);
+    assert_eq!((message.draft_n, message.draft_accepted), (None, None));
+    let conversation = begun.conversation.id;
+    let summary = h
+        .chat
+        .open(conversation, None)
+        .await
+        .expect("open")
+        .conversation;
+    assert_eq!(summary.reasoning_mode, Some(ReasoningMode::Deep));
+
+    // «Быстрый»: no reasoning, so no budget.
+    let (_, mut rx, _) = h
+        .send_in(Some(conversation), "ещё", ReasoningMode::Fast)
+        .await
+        .expect("start");
+    let (message, _) = finished(&collect(&mut rx).await);
+    let body = last_request(&h);
+    assert_eq!(body["reasoning_effort"], "none");
+    assert!(body.get("reasoning_budget_tokens").is_none());
+    assert_eq!(message.expect("stored").reasoning_budget, None);
+
+    // The choice can be changed without sending.
+    let summary = h
+        .chat
+        .set_reasoning_mode(conversation, ReasoningMode::Normal)
+        .await
+        .expect("set");
+    assert_eq!(summary.reasoning_mode, Some(ReasoningMode::Normal));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_without_modes_gets_requests_as_before() {
+    let h = harness(true).await;
+    h.server.template_modes.store(false, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Deep)
+        .await
+        .expect("ctx");
+    assert!(info.reasoning_modes.is_empty(), "no switcher");
+    assert_eq!(info.prompt, Some(fake_prompt(&[("user", "q")])));
+    let (_, mut rx, begun) = h
+        .send_in(None, "q", ReasoningMode::Deep)
+        .await
+        .expect("start");
+    let (message, _) = finished(&collect(&mut rx).await);
+    let body = last_request(&h);
+    assert!(body.get("reasoning_effort").is_none());
+    assert!(body.get("reasoning_budget_tokens").is_none());
+    assert_eq!(message.expect("stored").reasoning_mode, None);
+    // The chat still remembers what was chosen.
+    assert_eq!(begun.conversation.reasoning_mode, Some(ReasoningMode::Deep));
 }

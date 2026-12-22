@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "runtime_disconnect",
     "runtime_log_tail",
     "resources_snapshot",
+    "settings_set_default_reasoning_mode",
+    "chat_set_reasoning_mode",
     "updater_status",
     "updater_check",
     "updater_download",

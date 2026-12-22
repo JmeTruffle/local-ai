@@ -10,6 +10,7 @@ use std::time::Duration;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde_json::{Value, json};
 
+use super::reasoning::ReasoningMode;
 use super::sse::{SseError, SseEvent, SseParser};
 use super::store::{Role, Usage};
 use crate::runtime::profile::{ApiKey, HOST};
@@ -76,10 +77,41 @@ pub enum StreamItem {
     },
     Usage {
         usage: Usage,
-        decode_tps: Option<f64>,
+        timings: Timings,
     },
     /// The stream ended (`[DONE]` or connection closed after data).
     End,
+}
+
+/// Server `timings` of the final chunk; every field optional (an external
+/// server may not send them).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Timings {
+    pub decode_tps: Option<f64>,
+    pub prompt_tps: Option<f64>,
+    pub prompt_ms: Option<i64>,
+    /// Prompt tokens processed now (not taken from the server's cache).
+    pub prompt_n: Option<i64>,
+    /// Speculative decoding (MTP), only when it was on.
+    pub draft_n: Option<i64>,
+    pub draft_accepted: Option<i64>,
+}
+
+/// Reasoning fields of one request. `mode` is `None` when the server did not
+/// pass the template check: the request then goes as in v0.3.0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reasoning {
+    pub mode: Option<ReasoningMode>,
+    pub budget: Option<i64>,
+}
+
+fn add_reasoning(body: &mut Value, reasoning: Reasoning) {
+    if let Some(mode) = reasoning.mode {
+        body["reasoning_effort"] = json!(mode.effort());
+    }
+    if let Some(budget) = reasoning.budget {
+        body["reasoning_budget_tokens"] = json!(budget);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -146,12 +178,14 @@ impl ChatClient {
         &self,
         target: Target<'_>,
         history: &[(Role, String)],
+        reasoning: Reasoning,
     ) -> Result<ChatStream, ClientError> {
-        let body = json!({
+        let mut body = json!({
             "messages": messages_json(history),
             "stream": true,
             "stream_options": { "include_usage": true },
         });
+        add_reasoning(&mut body, reasoning);
         let response = tokio::time::timeout(
             self.idle_timeout,
             self.post(target, "/v1/chat/completions", &body).send(),
@@ -207,18 +241,10 @@ impl ChatClient {
         &self,
         target: Target<'_>,
         history: &[(Role, String)],
+        mode: Option<ReasoningMode>,
     ) -> Result<i64, ClientError> {
-        let template = self
-            .post_json(
-                target,
-                "/apply-template",
-                &json!({ "messages": messages_json(history) }),
-            )
-            .await?;
-        let prompt = template
-            .get("prompt")
-            .and_then(Value::as_str)
-            .ok_or(ClientError::Invalid("apply-template without prompt"))?;
+        let prompt = self.apply_template(target, history, mode).await?;
+        let prompt = prompt.as_str();
         // The templated prompt carries the special tokens as text.
         let tokens = self
             .post_json(
@@ -233,6 +259,24 @@ impl ChatClient {
             .ok_or(ClientError::Invalid("tokenize without tokens"))?
             .len();
         i64::try_from(count).map_err(|_| ClientError::Invalid("token count"))
+    }
+
+    /// The prompt the server builds for `history` in `mode`, without
+    /// generating anything.
+    pub async fn apply_template(
+        &self,
+        target: Target<'_>,
+        history: &[(Role, String)],
+        mode: Option<ReasoningMode>,
+    ) -> Result<String, ClientError> {
+        let mut body = json!({ "messages": messages_json(history) });
+        add_reasoning(&mut body, Reasoning { mode, budget: None });
+        let template = self.post_json(target, "/apply-template", &body).await?;
+        template
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or(ClientError::Invalid("apply-template without prompt"))
     }
 
     async fn post_json(
@@ -398,14 +442,38 @@ pub fn parse_event(
                     completion_tokens: completion,
                     cached_tokens: number("/prompt_tokens_details/cached_tokens"),
                 },
-                decode_tps: value
-                    .pointer("/timings/predicted_per_second")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite() && *v > 0.0),
+                timings: timings(value.get("timings")),
             });
         }
     }
     Ok(())
+}
+
+fn timings(value: Option<&Value>) -> Timings {
+    let Some(value) = value.filter(|v| v.is_object()) else {
+        return Timings::default();
+    };
+    let rate = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let count = |key: &str| value.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
+    let draft_n = count("draft_n");
+    Timings {
+        decode_tps: rate("predicted_per_second"),
+        prompt_tps: rate("prompt_per_second"),
+        prompt_ms: value
+            .get("prompt_ms")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .map(|v| v.round() as i64),
+        prompt_n: count("prompt_n"),
+        draft_n,
+        // Accepted drafts never exceed drafts (a DB constraint too).
+        draft_accepted: count("draft_n_accepted").filter(|a| draft_n.is_some_and(|n| *a <= n)),
+    }
 }
 
 #[cfg(test)]
@@ -449,10 +517,57 @@ mod tests {
                     completion_tokens: 7,
                     cached_tokens: Some(3)
                 },
-                decode_tps: Some(48.5)
+                timings: Timings {
+                    decode_tps: Some(48.5),
+                    ..Timings::default()
+                }
             }]
         );
         assert_eq!(items("[DONE]").expect("ok"), vec![StreamItem::End]);
+    }
+
+    #[test]
+    fn timings_carry_prompt_speed_and_mtp_acceptance() {
+        let parsed = timings(Some(&json!({
+            "cache_n": 42, "prompt_n": 27, "prompt_ms": 3954.758,
+            "prompt_per_second": 6.83, "predicted_per_second": 3.97,
+            "draft_n": 30, "draft_n_accepted": 21
+        })));
+        assert_eq!(
+            parsed,
+            Timings {
+                decode_tps: Some(3.97),
+                prompt_tps: Some(6.83),
+                prompt_ms: Some(3955),
+                prompt_n: Some(27),
+                draft_n: Some(30),
+                draft_accepted: Some(21),
+            }
+        );
+        // Inconsistent or missing values are dropped, not stored as zeros.
+        let odd = timings(Some(
+            &json!({ "draft_n_accepted": 5, "prompt_per_second": 0.0 }),
+        ));
+        assert_eq!(odd, Timings::default());
+        assert_eq!(timings(None), Timings::default());
+    }
+
+    #[test]
+    fn reasoning_fields_are_added_only_when_set() {
+        let mut body = json!({});
+        add_reasoning(&mut body, Reasoning::default());
+        assert_eq!(body, json!({}));
+        add_reasoning(
+            &mut body,
+            Reasoning {
+                mode: Some(ReasoningMode::Deep),
+                budget: Some(1000),
+            },
+        );
+        assert_eq!(
+            body,
+            json!({ "reasoning_effort": "xhigh", "reasoning_budget_tokens": 1000 })
+        );
     }
 
     #[test]

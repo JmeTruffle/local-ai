@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::reasoning::ReasoningMode;
 use super::service::{ActiveGeneration, ChatEvent, ContextInfo, Opened};
 use super::store::{
     Begun, BranchPage, ConversationPage, ConversationSummary, ListCursor, MessageView, Role,
@@ -28,6 +29,7 @@ fn conversation() -> ConversationSummary {
         id: 3,
         title: "Как устроен поиск".into(),
         title_is_auto: true,
+        reasoning_mode: Some(ReasoningMode::Normal),
         created_at: "2026-12-16T10:00:00.000Z".into(),
         updated_at: UPDATED.into(),
     }
@@ -49,6 +51,15 @@ fn user() -> MessageView {
         ctx_size: None,
         decode_tps: None,
         reasoning_ms: None,
+        ttft_ms: None,
+        answer_ms: None,
+        prompt_tps: None,
+        prompt_ms: None,
+        prompt_n: None,
+        draft_n: None,
+        draft_accepted: None,
+        reasoning_mode: None,
+        reasoning_budget: None,
         created_at: "2026-12-16T10:00:00.000Z".into(),
         version: 2,
         version_count: 2,
@@ -78,6 +89,15 @@ fn reply() -> MessageView {
         ctx_size: Some(8192),
         decode_tps: Some(51.5),
         reasoning_ms: Some(1200),
+        ttft_ms: Some(240),
+        answer_ms: Some(1450),
+        prompt_tps: Some(610.5),
+        prompt_ms: Some(134),
+        prompt_n: Some(82),
+        draft_n: None,
+        draft_accepted: None,
+        reasoning_mode: Some(ReasoningMode::Normal),
+        reasoning_budget: Some(6058),
         created_at: "2026-12-16T10:00:01.000Z".into(),
         version: 1,
         version_count: 1,
@@ -193,6 +213,11 @@ fn generation_events_match_contract() {
     let context = ContextInfo {
         limit: Some(8192),
         prompt: Some(87),
+        reasoning_modes: vec![
+            ReasoningMode::Fast,
+            ReasoningMode::Normal,
+            ReasoningMode::Deep,
+        ],
     };
     assert_eq!(to_value(context), fixture("chatContext"));
 }

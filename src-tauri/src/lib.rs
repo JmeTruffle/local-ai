@@ -221,6 +221,8 @@ pub fn run() {
             commands::runtime_disconnect,
             commands::runtime_log_tail,
             commands::resources_snapshot,
+            commands::settings_set_default_reasoning_mode,
+            commands::chat::chat_set_reasoning_mode,
             commands::updater::updater_status,
             commands::updater::updater_check,
             commands::updater::updater_download,
