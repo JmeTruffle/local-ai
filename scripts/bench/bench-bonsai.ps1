@@ -322,7 +322,8 @@ function Get-ServerArgs($Install, $Cfg) {
     if ($Cfg.MtpNMax -gt 0) {
         $a += @("--spec-type", "draft-mtp", "--spec-draft-n-max", "$($Cfg.MtpNMax)", "--spec-draft-p-min", $Cfg.MtpPMin)
     }
-    if ($Cfg.NoMmap) { $a += "--no-mmap" }
+    # b12368 has no --no-mmap; --load-mode none reads the weights without mapping the file.
+    if ($Cfg.NoMmap) { $a += @("--load-mode", "none") }
     return , $a
 }
 
