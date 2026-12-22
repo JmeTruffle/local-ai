@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "runtime_connect_external",
     "runtime_disconnect",
     "runtime_log_tail",
+    "resources_snapshot",
     "updater_status",
     "updater_check",
     "updater_download",

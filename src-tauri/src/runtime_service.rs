@@ -16,6 +16,7 @@ use crate::storage::settings::{
     self, ACTIVE_PROFILE_KEY, AUTOSTART_KEY, INSTALL_DIR_KEY, LOGS_DIR_KEY,
 };
 use crate::storage::{Storage, StorageError, profiles};
+use crate::telemetry::DiskRole;
 
 const DEFAULT_PROFILE_ID: &str = "bonsai-8k";
 const WRITE_PROBE_FILE: &str = ".local-ai-write-test";
@@ -51,6 +52,21 @@ fn storage(state: &AppState) -> Result<&Storage, IpcError> {
             "Хранилище настроек недоступно",
         )
     })
+}
+
+/// Folders whose disks the resource monitor reports: the data folder and the
+/// selected model install. Errors simply leave a disk out.
+pub fn disk_locations(state: &AppState) -> Vec<(DiskRole, PathBuf)> {
+    let mut locations = Vec::new();
+    if let Some(paths) = state.paths.as_ref() {
+        locations.push((DiskRole::Data, paths.root().to_path_buf()));
+    }
+    if let Some(storage) = state.storage()
+        && let Ok(Some(root)) = storage.with_conn(|conn| settings::get_value(conn, INSTALL_DIR_KEY))
+    {
+        locations.push((DiskRole::Model, PathBuf::from(root)));
+    }
+    locations
 }
 
 fn default_logs_dir(state: &AppState) -> Option<PathBuf> {

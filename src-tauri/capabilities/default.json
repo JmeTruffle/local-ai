@@ -20,6 +20,7 @@
     "allow-runtime-connect-external",
     "allow-runtime-disconnect",
     "allow-runtime-log-tail",
+    "allow-resources-snapshot",
     "allow-updater-status",
     "allow-updater-check",
     "allow-updater-download",

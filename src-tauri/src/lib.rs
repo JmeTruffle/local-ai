@@ -8,6 +8,7 @@ mod runtime_service;
 mod settings_service;
 mod state;
 mod storage;
+mod telemetry;
 mod tls;
 mod updater;
 
@@ -24,11 +25,13 @@ use crate::chat::service::{ChatService, NoticeFn};
 use crate::commands::SupervisorState;
 use crate::commands::chat::ChatState;
 use crate::commands::updater::{AppUpdater, UpdaterState};
+use crate::runtime::supervisor::RuntimeState;
 use crate::runtime::supervisor::{EmitFn, Supervisor, SupervisorConfig};
 use crate::state::{AppState, StorageState};
 use crate::storage::Storage;
 use crate::storage::legacy;
 use crate::storage::paths::{PathsError, StoragePaths};
+use crate::telemetry::monitor::{MonitorConfig, ResourceMonitor, ServerProcess};
 use crate::updater::gate::MaintenanceGate;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
@@ -36,6 +39,8 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 const RUNTIME_EVENT: &str = "runtime-state";
 /// Event carrying every update status change to the main window.
 const UPDATE_EVENT: &str = "update-state";
+/// Event carrying resource samples when what the UI shows changes.
+const RESOURCES_EVENT: &str = "resources";
 /// Event for the start and end of a chat generation (not its tokens).
 const CHAT_EVENT: &str = "chat-generation";
 /// Upper bound for finishing a running chat generation (cancel + final write)
@@ -148,7 +153,9 @@ pub fn run() {
             };
             create_main_window(app, paths)?;
             let handle = app.handle().clone();
+            let (server_tx, server_rx) = tokio::sync::watch::channel(ServerProcess::default());
             let emit: EmitFn = Arc::new(move |snapshot| {
+                server_tx.send_replace(server_process(&snapshot.state));
                 if let Err(error) = handle.emit_to(MAIN_WINDOW, RUNTIME_EVENT, snapshot) {
                     tracing::warn!(%error, "cannot deliver runtime state event");
                 }
@@ -157,6 +164,7 @@ pub fn run() {
             let gate = MaintenanceGate::new();
             recover_chat(&state);
             let state = Arc::new(state);
+            app.manage(start_monitor(app, &state, server_rx));
             let chat_handle = app.handle().clone();
             let notice: NoticeFn = Arc::new(move |active| {
                 if let Err(error) = chat_handle.emit_to(MAIN_WINDOW, CHAT_EVENT, active) {
@@ -212,6 +220,7 @@ pub fn run() {
             commands::runtime_connect_external,
             commands::runtime_disconnect,
             commands::runtime_log_tail,
+            commands::resources_snapshot,
             commands::updater::updater_status,
             commands::updater::updater_check,
             commands::updater::updater_download,
@@ -250,6 +259,53 @@ pub fn run() {
             on_exit_requested(handle, &api);
         }
     });
+}
+
+/// Only an owned process counts; an external server is not ours to measure.
+fn server_process(state: &RuntimeState) -> ServerProcess {
+    match state {
+        RuntimeState::Starting { pid, .. } => ServerProcess {
+            pid: *pid,
+            starting: true,
+        },
+        RuntimeState::Ready { pid, .. } => ServerProcess {
+            pid: Some(*pid),
+            starting: false,
+        },
+        RuntimeState::Stopping { pid } => ServerProcess {
+            pid: *pid,
+            starting: false,
+        },
+        RuntimeState::Stopped | RuntimeState::Failed { .. } | RuntimeState::External { .. } => {
+            ServerProcess::default()
+        }
+    }
+}
+
+fn start_monitor(
+    app: &tauri::App,
+    state: &Arc<AppState>,
+    server: tokio::sync::watch::Receiver<ServerProcess>,
+) -> ResourceMonitor {
+    let emit_handle = app.handle().clone();
+    let visible_handle = app.handle().clone();
+    let disks_state = Arc::clone(state);
+    ResourceMonitor::spawn(MonitorConfig {
+        emit: Arc::new(move |snapshot| {
+            if let Err(error) = emit_handle.emit_to(MAIN_WINDOW, RESOURCES_EVENT, snapshot) {
+                tracing::warn!(%error, "cannot deliver resources event");
+            }
+        }),
+        disks: Arc::new(move || runtime_service::disk_locations(&disks_state)),
+        visible: Arc::new(move || {
+            visible_handle
+                .get_webview_window(MAIN_WINDOW)
+                .is_some_and(|w| {
+                    w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false)
+                })
+        }),
+        server,
+    })
 }
 
 /// Replies left `streaming` by a crash or kill become `interrupted`.
