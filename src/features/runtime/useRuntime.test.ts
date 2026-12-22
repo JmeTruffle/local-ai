@@ -7,7 +7,7 @@ import contract from "@/shared/ipc/contract.fixture.json";
 import type { RuntimeSnapshot } from "@/shared/ipc/runtime";
 import { deferred } from "@/test/deferred";
 
-import { RUNTIME_EVENT, useRuntime } from "./useRuntime";
+import { RESTART_STOP_WAIT_MS, RUNTIME_EVENT, useRuntime } from "./useRuntime";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -184,7 +184,7 @@ describe("useRuntime", () => {
             }),
           ),
       });
-      let done: Promise<boolean> = Promise.resolve(false);
+      let done: Promise<unknown> = Promise.resolve("not called");
       act(() => {
         done = result.current.restartWithProfile("bonsai-16k");
       });
@@ -199,7 +199,7 @@ describe("useRuntime", () => {
       act(() => {
         emit(snapshot(4, { state: "stopped" }));
       });
-      await expect(done).resolves.toBe(true);
+      await expect(done).resolves.toBeNull();
       expect(order()).toEqual(["runtime_set_profile", "runtime_stop", "runtime_start"]);
       expect(invokeMock).toHaveBeenCalledWith("runtime_set_profile", { profileId: "bonsai-16k" });
       expect(invokeMock).toHaveBeenCalledWith("runtime_start", { acknowledgeWarnings: false });
@@ -210,11 +210,11 @@ describe("useRuntime", () => {
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
         runtime_set_profile: () => Promise.reject({ code: "BUSY", message: "занято" }),
       });
-      let ok: boolean | null = null;
+      let error: unknown = "not called";
       await act(async () => {
-        ok = await result.current.restartWithProfile("bonsai-16k");
+        error = await result.current.restartWithProfile("bonsai-16k");
       });
-      expect(ok).toBe(false);
+      expect(error).toMatchObject({ code: "BUSY" });
       expect(order()).toEqual(["runtime_set_profile"]);
       expect(result.current.view.status === "ready" && result.current.view.actionError?.code).toBe("BUSY");
     });
@@ -224,7 +224,7 @@ describe("useRuntime", () => {
         runtime_set_profile: () => Promise.resolve({ ...overview, runtime: ready }),
         runtime_stop: () => Promise.resolve(snapshot(3, { state: "stopping", pid: 7 })),
       });
-      let done: Promise<boolean> = Promise.resolve(true);
+      let done: Promise<unknown> = Promise.resolve(null);
       act(() => {
         done = result.current.restartWithProfile("bonsai-16k");
       });
@@ -236,8 +236,36 @@ describe("useRuntime", () => {
           snapshot(4, { state: "failed", code: "TERMINATION_UNCONFIRMED", message: "x", processAlive: true }),
         );
       });
-      await expect(done).resolves.toBe(false);
+      const error = (await done) as { message: string } | null;
+      expect(error?.message).toMatch(/переключение профиля прервано/);
       expect(order()).not.toContain("runtime_start");
+    });
+
+    it("reports and stops when the model is not stopped within the wait", async () => {
+      const { result } = await mounted({
+        runtime_set_profile: () => Promise.resolve({ ...overview, runtime: ready }),
+        runtime_stop: () => Promise.resolve(snapshot(3, { state: "stopping", pid: 7 })),
+      });
+      vi.useFakeTimers();
+      try {
+        let done: Promise<unknown> = Promise.resolve(null);
+        act(() => {
+          done = result.current.restartWithProfile("bonsai-16k");
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(RESTART_STOP_WAIT_MS + 1);
+        });
+        await expect(done).resolves.toMatchObject({ code: "TIMEOUT" });
+        const view = result.current.view;
+        expect(view.status === "ready" && view.actionError?.code).toBe("TIMEOUT");
+        // Stopped later: nothing starts by itself.
+        act(() => {
+          emit(snapshot(9, { state: "stopped" }));
+        });
+        expect(order()).toEqual(["runtime_set_profile", "runtime_stop"]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

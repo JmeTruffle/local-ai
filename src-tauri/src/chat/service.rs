@@ -880,13 +880,18 @@ impl ChatService {
             )
         };
         let probe = [(Role::User, "ping".to_owned())];
+        // The checked build with the Bonsai template supports every mode, so
+        // anything else there is a failure, never "no modes": without a mode
+        // the template would reason by its default, with no limit.
+        let trusted =
+            self.trust_any_budget || reasoning::budget_verified(endpoint.build_commit.as_deref());
         // The template must work without the field first: then an error with
         // a mode is about the mode, not a busy or broken server.
         match self.client.apply_template(target, &probe, None).await {
             Ok(_) => {}
             Err(ClientError::Server {
                 status: 404 | 501, ..
-            }) => {
+            }) if !trusted => {
                 // No `/apply-template` at all: a definite "no modes".
                 self.lock_counts().modes = Some((endpoint.generation, Vec::new()));
                 return Ok(ReasoningSupport {
@@ -899,10 +904,6 @@ impl ChatService {
                 return Err(failed());
             }
         }
-        // The checked build with the Bonsai template accepts every mode, so a
-        // rejection there is a failure, never a reason to drop the modes.
-        let trusted =
-            self.trust_any_budget || reasoning::budget_verified(endpoint.build_commit.as_deref());
         let mut prompts = Vec::new();
         for mode in ReasoningMode::ALL {
             match self.probe_mode(target, &probe, mode).await {
@@ -923,6 +924,9 @@ impl ChatService {
             && prompts[0] != prompts[2];
         let modes = if distinct {
             ReasoningMode::ALL.to_vec()
+        } else if trusted {
+            tracing::warn!("reasoning modes do not change the template on the checked build");
+            return Err(failed());
         } else {
             Vec::new()
         };

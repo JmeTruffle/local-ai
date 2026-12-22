@@ -58,6 +58,8 @@ struct Server {
     mode_errors: Arc<AtomicUsize>,
     /// `/apply-template` without `reasoning_effort` answers HTTP 500.
     baseline_down: Arc<AtomicBool>,
+    /// `/apply-template` does not exist (HTTP 404).
+    template_missing: Arc<AtomicBool>,
 }
 
 fn data_lines(sse: &str) -> Vec<String> {
@@ -79,6 +81,7 @@ async fn serve() -> Server {
         counting_down: Arc::default(),
         mode_errors: Arc::default(),
         baseline_down: Arc::default(),
+        template_missing: Arc::default(),
     };
     let (mode, requests, disconnects, template_modes, counting_down) = (
         Arc::clone(&server.mode),
@@ -87,9 +90,10 @@ async fn serve() -> Server {
         Arc::clone(&server.template_modes),
         Arc::clone(&server.counting_down),
     );
-    let (mode_errors, baseline_down) = (
+    let (mode_errors, baseline_down, template_missing) = (
         Arc::clone(&server.mode_errors),
         Arc::clone(&server.baseline_down),
+        Arc::clone(&server.template_missing),
     );
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -101,6 +105,7 @@ async fn serve() -> Server {
             let faults = Faults {
                 mode_errors: Arc::clone(&mode_errors),
                 baseline_down: baseline_down.load(Ordering::SeqCst),
+                template_missing: template_missing.load(Ordering::SeqCst),
             };
             tokio::spawn(handle(
                 stream,
@@ -117,6 +122,7 @@ async fn serve() -> Server {
 struct Faults {
     mode_errors: Arc<AtomicUsize>,
     baseline_down: bool,
+    template_missing: bool,
 }
 
 impl Faults {
@@ -179,6 +185,7 @@ async fn handle(
             "503 Service Unavailable",
             r#"{"error":{"code":503}}"#.into(),
         ),
+        "/apply-template" if faults.template_missing => json("404 Not Found", "{}".into()),
         "/apply-template" if faults.rejects(&body) => json(
             "500 Internal Server Error",
             r#"{"error":{"code":500}}"#.into(),
@@ -1003,7 +1010,8 @@ async fn modes_are_checked_sent_with_a_budget_and_stored_with_metrics() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_template_without_modes_gets_requests_as_before() {
-    let h = harness(true).await;
+    // Not the checked build: there the same answer refuses (test below).
+    let h = harness_with(true, super::client::IDLE_TIMEOUT, false).await;
     h.server.template_modes.store(false, Ordering::SeqCst);
     let info = h
         .chat
@@ -1340,4 +1348,47 @@ async fn a_template_that_fails_even_without_a_mode_is_a_failure() {
         .expect_err("refused");
     assert_eq!(err.code, ErrorCode::ReasoningCheckFailed);
     assert_eq!(conversations(&h), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_the_checked_build_no_modes_never_sends_without_a_limit() {
+    // Identical prompts: the modes change nothing.
+    let h = harness(true).await;
+    h.server.template_modes.store(false, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning, None);
+    let err = h
+        .send_in(None, "q", ReasoningMode::Normal)
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::ReasoningCheckFailed);
+    assert_eq!(conversations(&h), 0);
+    assert!(h.server.requests.lock().expect("requests").is_empty());
+
+    // No `/apply-template` at all (404).
+    let h = harness(true).await;
+    h.server.template_missing.store(true, Ordering::SeqCst);
+    let err = h
+        .send_in(None, "q", ReasoningMode::Deep)
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::ReasoningCheckFailed);
+    assert_eq!(conversations(&h), 0);
+    assert!(h.server.requests.lock().expect("requests").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn elsewhere_a_missing_template_endpoint_means_no_modes() {
+    let h = harness_with(true, super::client::IDLE_TIMEOUT, false).await;
+    h.server.template_missing.store(true, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning.expect("checked").modes, Vec::new());
 }

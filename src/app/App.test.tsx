@@ -253,6 +253,36 @@ describe("App", () => {
       await user.click(await screen.findByRole("menuitem", { name: /Глубокий/ }));
       expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
       expect(calls("chat_send")).toHaveLength(2);
+      // Back to the mode it was refused with: the dropped consent stays dropped.
+      await user.click(await screen.findByRole("button", { name: /^Режим рассуждений: / }));
+      await user.click(await screen.findByRole("menuitem", { name: /Обычный/ }));
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+    });
+
+    it("does not bring a dropped consent back when the old text is typed again", async () => {
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: () =>
+          rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      // Drafts are kept per chat while the app runs (module state).
+      await user.clear(box);
+      await user.type(box, "текст{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      await user.type(box, "!");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      await user.type(box, "{Backspace}");
+      expect((box as HTMLTextAreaElement).value).toBe("текст");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
     });
 
     it("reverts the mode and explains when it cannot be saved", async () => {

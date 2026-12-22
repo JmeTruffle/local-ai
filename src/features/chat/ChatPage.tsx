@@ -264,6 +264,9 @@ export function ChatPage({
   const send = () => {
     submit({ kind: "send", conversationId, text: draft }, mode);
   };
+  // A stale consent is dropped for good: going back to the same text or mode
+  // does not bring it back.
+  if (refused !== null && refused.key !== consentKey(draft, mode)) setRefused(null);
   const consent = refused?.key === consentKey(draft, mode) ? refused.request : null;
   // A refusal whose consent went stale is not an error to show either.
   const staleRefusal = consent === null && generation.startError?.code === "REASONING_LIMIT_UNSUPPORTED";
@@ -280,6 +283,7 @@ export function ChatPage({
   // «Переключить на профиль N K» (Р7): save the profile, stop, start, each
   // step after the previous one succeeded (useRuntime). One switch at a time.
   const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<IpcError | null>(null);
   const switchingRef = useRef(false);
   const bigger = rt.view.status === "ready" ? biggerProfile(rt.view.settings.profiles, runtime?.state) : null;
   const restartWithProfile = rt.restartWithProfile;
@@ -294,9 +298,11 @@ export function ChatPage({
               if (switchingRef.current) return;
               switchingRef.current = true;
               setSwitching(true);
-              void restartWithProfile(bigger.id).finally(() => {
+              setSwitchError(null);
+              void restartWithProfile(bigger.id).then((error) => {
                 switchingRef.current = false;
                 setSwitching(false);
+                setSwitchError(error);
               });
             },
           },
@@ -438,6 +444,14 @@ export function ChatPage({
         !staleRefusal && (
           <ErrorLine error={generation.startError} onDismiss={generationStore.clearStartError} />
         )
+      )}
+      {switchError && (
+        <ErrorLine
+          error={switchError}
+          onDismiss={() => {
+            setSwitchError(null);
+          }}
+        />
       )}
       {modeError && (
         <ErrorLine

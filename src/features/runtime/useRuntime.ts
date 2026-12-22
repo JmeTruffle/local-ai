@@ -38,10 +38,11 @@ export type UseRuntime = {
   disconnect: () => void;
   /**
    * Saves `profileId` as active, stops the running model and starts it with
-   * that profile, each step only after the previous one succeeded. Resolves
-   * `false` on the first failure (shown as the action error) without going on.
+   * that profile, each step only after the previous one succeeded. Stops at
+   * the first failure and resolves with its error (also kept as the action
+   * error); `null` once the start was accepted.
    */
-  restartWithProfile: (profileId: string) => Promise<boolean>;
+  restartWithProfile: (profileId: string) => Promise<IpcError | null>;
 };
 
 /** How long a restart waits for the model to stop (the supervisor's own timeout is shorter). */
@@ -123,7 +124,7 @@ export function useRuntime(): UseRuntime {
   }, []);
 
   const call = useCallback(
-    async <T>(action: () => Promise<IpcResult<T>>, apply: (value: T) => void): Promise<boolean> => {
+    async <T>(action: () => Promise<IpcResult<T>>, apply: (value: T) => void): Promise<IpcError | null> => {
       setView((prev) => (prev.status === "ready" ? { ...prev, pending: true, actionError: null } : prev));
       const result = await action();
       if (result.ok) apply(result.value);
@@ -132,7 +133,7 @@ export function useRuntime(): UseRuntime {
           ? { ...prev, pending: false, actionError: result.ok ? null : result.error }
           : prev,
       );
-      return result.ok;
+      return result.ok ? null : result.error;
     },
     [],
   );
@@ -165,11 +166,23 @@ export function useRuntime(): UseRuntime {
   );
 
   const restartWithProfile = useCallback(
-    async (profileId: string) => {
-      if (!(await call(() => ipc.setActiveProfile(profileId), applyOverview))) return false;
-      if (!(await call(ipc.stopRuntime, applySnapshot))) return false;
+    async (profileId: string): Promise<IpcError | null> => {
+      const saved = await call(() => ipc.setActiveProfile(profileId), applyOverview);
+      if (saved) return saved;
+      const stopping = await call(ipc.stopRuntime, applySnapshot);
+      if (stopping) return stopping;
       const after = await settled();
-      if (after?.state.state !== "stopped") return false;
+      if (after?.state.state !== "stopped") {
+        const error: IpcError =
+          after === null
+            ? {
+                code: "TIMEOUT",
+                message: `Модель не остановилась за ${RESTART_STOP_WAIT_MS / 1000} с; переключение профиля прервано`,
+              }
+            : { code: "BUSY", message: "Модель не остановилась; переключение профиля прервано" };
+        setView((prev) => (prev.status === "ready" ? { ...prev, actionError: error } : prev));
+        return error;
+      }
       return call(() => ipc.startRuntime(false), applySnapshot);
     },
     [call, applyOverview, applySnapshot, settled],
