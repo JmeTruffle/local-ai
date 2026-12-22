@@ -202,9 +202,10 @@ mod tests {
             available_bytes: 120_000_000_000,
             total_bytes: 500_000_000_000,
         }];
-        let all: serde_json::Value =
-            serde_json::from_str(include_str!("../../../src/shared/ipc/contract.fixture.json"))
-                .expect("fixture json");
+        let all: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../src/shared/ipc/contract.fixture.json"
+        ))
+        .expect("fixture json");
         assert_eq!(
             serde_json::to_value(sample).expect("serialize"),
             all["resourcesSnapshot"]

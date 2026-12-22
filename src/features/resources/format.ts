@@ -10,6 +10,10 @@ export const LOW_VRAM_BYTES = 300 * MIB;
 export const gb = (bytes: number) =>
   (bytes / GIB).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
+/** Process memory: "182 МБ" below 1 GiB, "6,9 ГБ" above. */
+export const size = (bytes: number) =>
+  bytes < GIB ? `${Math.round(bytes / MIB).toLocaleString("ru-RU")} МБ` : `${gb(bytes)} ГБ`;
+
 /** "11,2 / 15,6 ГБ". */
 export const usedOfTotal = (used: number, total: number) => `${gb(used)} / ${gb(total)} ГБ`;
 

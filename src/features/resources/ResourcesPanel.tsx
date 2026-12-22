@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import type { ProcessMetrics, ResourcesSnapshot } from "@/shared/ipc/resources";
 
-import { gb, mbPerSec, usedOfTotal } from "./format";
+import { gb, mbPerSec, size, usedOfTotal } from "./format";
 
 function Row({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
@@ -24,7 +24,7 @@ function NoData({ reason }: { reason: string }) {
 function processLine(p: ProcessMetrics) {
   return (
     <>
-      Private Bytes {gb(p.privateBytes)} ГБ · Working Set {gb(p.workingSetBytes)} ГБ
+      Private Bytes {size(p.privateBytes)} · Working Set {size(p.workingSetBytes)}
       <span className="block text-meta text-muted-foreground">
         Working Set включает общие страницы; Private Working Set — нет данных
         {p.processCount > 1 ? ` · процессов: ${p.processCount}` : ""}
