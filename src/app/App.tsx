@@ -13,6 +13,7 @@ import { ModelsPage } from "@/features/models/ModelsPage";
 import { useElapsed } from "@/features/runtime/useElapsed";
 import { type UseRuntime, useRuntime } from "@/features/runtime/useRuntime";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { useResources } from "@/features/resources/useResources";
 import { useSettings } from "@/features/settings/useSettings";
 import { useUpdater } from "@/features/updates/useUpdater";
 
@@ -27,6 +28,7 @@ export function App() {
   const rt = useRuntime();
   const updater = useUpdater();
   const history = useConversations();
+  const resources = useResources();
   const generation = useGeneration();
   const ready = settings.state.status === "ready" ? settings.state.settings : null;
   const sidebar = useSidebar(ready?.sidebarCollapsed ?? null, settings.setSidebarCollapsed);
@@ -110,6 +112,7 @@ export function App() {
           elapsed={elapsed}
           updateAvailable={updateAvailable}
           history={historyPanel}
+          resources={resources}
         />
         <main className="min-w-0 flex-1 overflow-y-auto">
           {page === "chat" ? (
@@ -126,6 +129,7 @@ export function App() {
                 }}
                 rt={guardedRt}
                 history={history}
+                defaultMode={ready?.defaultReasoningMode ?? "normal"}
               />
             )
           ) : (

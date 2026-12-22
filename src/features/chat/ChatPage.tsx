@@ -1,8 +1,8 @@
 import { Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { openExternalUrl } from "@/shared/ipc/chat";
-import type { IpcError } from "@/shared/ipc/dto";
+import { chatSetReasoningMode, openExternalUrl } from "@/shared/ipc/chat";
+import type { IpcError, ReasoningMode } from "@/shared/ipc/dto";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import {
@@ -31,7 +31,7 @@ const drafts = new Map<string, string>();
 
 function ErrorLine({ error, onDismiss }: { error: IpcError; onDismiss: () => void }) {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-2 wide:px-6">
+    <div className="mx-auto w-full max-w-chat px-4 pb-2 wide:px-6">
       <Alert variant="destructive">
         <AlertDescription className="flex items-center justify-between gap-3">
           <span>{error.message}</span>
@@ -92,6 +92,7 @@ export function ChatPage({
   onOpenModels,
   rt,
   history,
+  defaultMode,
 }: {
   conversationId: number | null;
   focusMessageId: number | null;
@@ -100,6 +101,8 @@ export function ChatPage({
   onOpenModels: () => void;
   rt: UseRuntime;
   history: UseConversations;
+  /** Reasoning mode of a chat that has not chosen one (settings). */
+  defaultMode: ReasoningMode;
 }) {
   const conv = useConversation(conversationId, focusMessageId);
   const generation = useGeneration();
@@ -132,6 +135,15 @@ export function ChatPage({
         : null;
 
   const ready = conv.view.status === "ready" ? conv.view : null;
+  // The mode picked here wins until another chat is opened; then the chat's
+  // own stored choice, then the default from settings.
+  const [picked, setPicked] = useState<{ key: string; mode: ReasoningMode } | null>(null);
+  const mode = picked?.key === draftKey ? picked.mode : (ready?.conversation.reasoningMode ?? defaultMode);
+  const changeMode = (next: ReasoningMode) => {
+    setPicked({ key: draftKey, mode: next });
+    // A new chat stores its mode with the first message.
+    if (conversationId !== null) void chatSetReasoningMode(conversationId, next);
+  };
   const messages = useMemo(
     () =>
       ready
@@ -155,6 +167,7 @@ export function ChatPage({
       runtime?.generation ?? 0,
       runtime?.state.state ?? "",
     ].join(":"),
+    mode,
   );
 
   // A new chat is stored with its first message: show it as a normal chat.
@@ -167,7 +180,7 @@ export function ChatPage({
   const send = () => {
     const text = draft;
     setDraft("");
-    void generationStore.start({ kind: "send", conversationId, text }).then((id) => {
+    void generationStore.start({ kind: "send", conversationId, text }, mode).then((id) => {
       if (id === null) setDraft(text);
     });
   };
@@ -180,14 +193,15 @@ export function ChatPage({
     () => ({
       onOpenLink: openLink,
       onSelectVersion: selectVersion,
+      // A new version uses the mode chosen now (plan, section 6.2).
       onRegenerate: (assistantMessageId) => {
-        void generationStore.start({ kind: "regenerate", assistantMessageId });
+        void generationStore.start({ kind: "regenerate", assistantMessageId }, mode);
       },
       onEdit: (userMessageId, text) => {
-        void generationStore.start({ kind: "edit", userMessageId, text });
+        void generationStore.start({ kind: "edit", userMessageId, text }, mode);
       },
     }),
-    [openLink, selectVersion],
+    [openLink, selectVersion, mode],
   );
 
   const title = ready?.conversation.title ?? "Новый чат";
@@ -197,7 +211,7 @@ export function ChatPage({
   const empty = messages.length === 0 && (conv.view.status === "draft" || ready !== null);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container/chat flex h-full min-h-0 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
         <h1 className="min-w-0 flex-1 truncate font-semibold">{title}</h1>
         <ModelControl rt={rt} locked={busy} />
@@ -272,7 +286,7 @@ export function ChatPage({
       )}
       {ready?.actionError && <ErrorLine error={ready.actionError} onDismiss={conv.clearActionError} />}
       {disabledReason && !runtimeReady && (
-        <div className="mx-auto -mb-1 flex w-full max-w-3xl justify-end px-4 wide:px-6">
+        <div className="mx-auto -mb-1 flex w-full max-w-chat justify-end px-4 wide:px-6">
           <Button variant="link" size="sm" onClick={onOpenModels}>
             Открыть «Модели»
           </Button>
@@ -286,6 +300,8 @@ export function ChatPage({
         generating={generatingHere}
         disabledReason={disabledReason}
         context={context}
+        mode={mode}
+        onModeChange={changeMode}
       />
 
       <LinkDialog

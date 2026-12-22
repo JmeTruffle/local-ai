@@ -62,7 +62,8 @@ function overview(state: RuntimeSnapshot["state"]) {
 /** Commands the shell calls on start, with a stopped model and no update. */
 function route(overrides: Partial<Record<string, Handler>> = {}) {
   const handlers: Record<string, Handler> = {
-    get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: null }),
+    get_settings: () =>
+      Promise.resolve({ sidebarCollapsed: false, lastConversationId: null, defaultReasoningMode: "normal" }),
     runtime_overview: () => Promise.resolve(overview({ state: "stopped" })),
     updater_status: () => Promise.resolve(idleUpdate),
     get_app_info: () => Promise.resolve(contract.appInfoReady),
@@ -71,16 +72,18 @@ function route(overrides: Partial<Record<string, Handler>> = {}) {
       Promise.resolve({
         sidebarCollapsed: (args as { collapsed: boolean }).collapsed,
         lastConversationId: null,
+        defaultReasoningMode: "normal",
       }),
     open_folder: () => Promise.resolve(null),
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
     chat_list: () => Promise.resolve({ items: [], nextCursor: null }),
     chat_active: () => Promise.resolve(null),
-    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0 }),
+    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0, reasoningModes: [] }),
     set_last_conversation: (args) =>
       Promise.resolve({
         sidebarCollapsed: false,
         lastConversationId: (args as { conversationId: number | null }).conversationId,
+        defaultReasoningMode: "normal",
       }),
     ...overrides,
   };
@@ -170,14 +173,16 @@ describe("App", () => {
     it("restores the last open chat with its stored branch after restart", async () => {
       route({
         runtime_overview: readyOverview,
-        get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3 }),
+        get_settings: () =>
+          Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3, defaultReasoningMode: "normal" }),
         chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
         chat_list: () => Promise.resolve(contract.chatConversationPage),
       });
       renderApp();
       expect(await screen.findByRole("heading", { name: "Как устроен поиск" })).toBeTruthy();
       expect(calls("chat_open")[0]?.[1]).toEqual({ conversationId: 3, focusMessageId: null });
-      expect(screen.getByText("FTS5")).toBeTruthy();
+      // Markdown arrives with its lazily loaded chunk; until then the raw text is shown.
+      expect(await screen.findByText("FTS5")).toBeTruthy();
       expect(screen.getByLabelText("Версия 2 из 2")).toBeTruthy();
     });
 
@@ -293,7 +298,14 @@ describe("App", () => {
 
     it("restores the stored collapsed state on start", async () => {
       installMatchMedia(false);
-      route({ get_settings: () => Promise.resolve({ sidebarCollapsed: true, lastConversationId: null }) });
+      route({
+        get_settings: () =>
+          Promise.resolve({
+            sidebarCollapsed: true,
+            lastConversationId: null,
+            defaultReasoningMode: "normal",
+          }),
+      });
       renderApp();
       expect(await screen.findByRole("button", { name: "Развернуть боковую панель (Ctrl+B)" })).toBeTruthy();
     });

@@ -58,12 +58,62 @@ export function replyNotice(message: Message): string | null {
     case "error":
       return null;
     case "complete":
-      return message.finishReason === "length"
-        ? "Ответ обрезан: достигнут лимит контекста или токенов."
-        : null;
+      if (message.finishReason !== "length") return null;
+      return contextFilled(message)
+        ? "Контекст заполнен: ответ оборван. Полученный текст сохранён; для продолжения начните новый чат."
+        : "Ответ обрезан: достигнут лимит контекста или токенов.";
     case "streaming":
       return null;
   }
+}
+
+/**
+ * The app never limits the answer length, so a `length` end at the full window
+ * means the context ran out (Р7). Checked by the numbers, not assumed: an
+ * external server may have its own limit.
+ */
+function contextFilled(message: Message): boolean {
+  if (message.usage === null || message.ctxSize === null) return false;
+  return message.usage.promptTokens + message.usage.completionTokens >= message.ctxSize - 1;
+}
+
+const seconds = (ms: number) =>
+  `${(ms / 1000).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} с`;
+const count = (n: number) => n.toLocaleString("ru-RU");
+const rate = (tps: number) =>
+  `${tps.toLocaleString("ru-RU", { maximumFractionDigits: tps < 100 ? 1 : 0 })} ток/с`;
+
+/**
+ * Details behind «i» (plan, section 5.3): only values the reply has. Older
+ * replies (before v0.4.0) and external servers may have none of them.
+ */
+export function replyDetails(message: Message, modeLabel: string | null): string[] {
+  const lines: string[] = [];
+  if (message.ttftMs !== null) lines.push(`Первый токен — ${seconds(message.ttftMs)}`);
+  if (message.answerMs !== null && message.answerMs !== message.ttftMs) {
+    lines.push(`Начало ответа — ${seconds(message.answerMs)}`);
+  }
+  if (modeLabel !== null) lines.push(`Режим — ${modeLabel}`);
+  if (message.reasoningMs !== null) lines.push(`Рассуждение — ${seconds(message.reasoningMs)}`);
+  if (message.reasoningBudget !== null) {
+    lines.push(`Рассуждение ограничено ${count(message.reasoningBudget)} ток.`);
+  }
+  if (message.decodeTps !== null) lines.push(`Генерация — ${rate(message.decodeTps)}`);
+  if (message.promptTps !== null) {
+    const cached = message.usage?.cachedTokens;
+    lines.push(
+      `Обработка запроса — ${rate(message.promptTps)}` +
+        (cached != null ? ` (из кеша ${count(cached)} ток.)` : ""),
+    );
+  }
+  if (message.draftN !== null && message.draftN > 0 && message.draftAccepted !== null) {
+    lines.push(`MTP — принято ${Math.round((message.draftAccepted / message.draftN) * 100)} %`);
+  }
+  if (message.usage !== null && message.ctxSize !== null) {
+    const used = message.usage.promptTokens + message.usage.completionTokens;
+    lines.push(`Контекст — ${count(used)} / ${count(message.ctxSize)}`);
+  }
+  return lines;
 }
 
 /** Seconds of reasoning, "12 с". */

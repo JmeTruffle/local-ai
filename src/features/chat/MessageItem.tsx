@@ -1,13 +1,16 @@
-import { ChevronLeft, ChevronRight, ChevronDown, Pencil, RotateCcw, TriangleAlert } from "lucide-react";
-import { memo, useState } from "react";
+import { ChevronLeft, ChevronRight, ChevronDown, Info, Pencil, RotateCcw, TriangleAlert } from "lucide-react";
+import { lazy, memo, Suspense, useState } from "react";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 
 import type { Message } from "@/shared/ipc/chat";
 import { cn } from "@/shared/lib/cn";
 import { Button } from "@/shared/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 
-import { formatSeconds, replyMeta, replyNotice } from "./format";
-import { CopyButton, Markdown, type OpenLink } from "./Markdown";
+import { formatSeconds, replyDetails, replyMeta, replyNotice } from "./format";
+import { CopyButton } from "./CopyButton";
+import type { OpenLink } from "./Markdown";
+import { REASONING_MODE_INFO } from "./reasoningModes";
 
 export type MessageActions = {
   onOpenLink: OpenLink;
@@ -15,6 +18,20 @@ export type MessageActions = {
   onRegenerate: (assistantMessageId: number) => void;
   onEdit: (userMessageId: number, text: string) => void;
 };
+
+/**
+ * Markdown, GFM and highlighting are a separate chunk (plan, section 7): the
+ * first paint does not wait for them. Until it loads, the text is shown as is.
+ */
+const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
+
+function ReplyText({ text, onOpenLink }: { text: string; onOpenLink: OpenLink }) {
+  return (
+    <Suspense fallback={<div className="whitespace-pre-wrap select-text">{text}</div>}>
+      <Markdown text={text} onOpenLink={onOpenLink} />
+    </Suspense>
+  );
+}
 
 const ICON = { className: "size-3.5", strokeWidth: 1.75, "aria-hidden": true } as const;
 
@@ -152,6 +169,34 @@ function EditBox({
   );
 }
 
+function ReplyDetails({ message }: { message: Message }) {
+  const lines = replyDetails(
+    message,
+    message.reasoningMode ? REASONING_MODE_INFO[message.reasoningMode].label : null,
+  );
+  if (lines.length === 0) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label="Подробности ответа"
+          className="flex size-7 items-center justify-center rounded-md outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Info {...ICON} />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>
+        <ul className="grid gap-0.5 tabular-nums">
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function MessageItemImpl({
   message,
   streaming,
@@ -219,10 +264,10 @@ function MessageItemImpl({
       {message.reasoning && <Reasoning message={message} streaming={streaming} />}
       {streaming && message.content === "" && !message.reasoning && (
         <p className="text-caption text-muted-foreground" aria-live="polite">
-          Модель обрабатывает запрос…
+          Обработка запроса…
         </p>
       )}
-      {message.content && <Markdown text={message.content} onOpenLink={actions.onOpenLink} />}
+      {message.content && <ReplyText text={message.content} onOpenLink={actions.onOpenLink} />}
       {message.status === "error" && (
         <p className="flex items-start gap-1.5 text-caption text-destructive">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
@@ -247,6 +292,7 @@ function MessageItemImpl({
             <RotateCcw {...ICON} />
           </IconButton>
           {meta && <span className="ml-1 truncate tabular-nums">{meta}</span>}
+          <ReplyDetails message={message} />
         </div>
       )}
     </div>

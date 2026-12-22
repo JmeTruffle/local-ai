@@ -431,10 +431,41 @@
   "chatContext": {
     "limit": 8192,
     "prompt": 87,
-    "reasoningModes": [
-      "fast",
-      "normal",
-      "deep"
-    ]
+    "reasoningModes": ["fast", "normal", "deep"]
+  },
+  "resourcesSnapshot": {
+    "version": 1,
+    "takenAtMs": 1,
+    "cpuPercent": 12.5,
+    "memory": {
+      "totalBytes": 16000000000,
+      "availableBytes": 8000000000,
+      "commitOverRamBytes": 0,
+      "commitOverRamLimitBytes": 48000000000
+    },
+    "gpu": {
+      "unavailableReason": null,
+      "name": "GPU",
+      "vramUsedBytes": 7000000000,
+      "vramTotalBytes": 8000000000,
+      "utilPercent": 40,
+      "temperatureC": 55
+    },
+    "disks": [
+      {
+        "role": "model",
+        "mount": "Z:\\",
+        "availableBytes": 120000000000,
+        "totalBytes": 500000000000
+      }
+    ],
+    "app": {
+      "processCount": 5,
+      "privateBytes": 150000000,
+      "workingSetBytes": 300000000,
+      "diskReadBytesPerSec": 0,
+      "diskWriteBytesPerSec": 0
+    },
+    "server": null
   }
 }

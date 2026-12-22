@@ -72,7 +72,7 @@ export function SettingsPage({
         </nav>
         <section aria-label={title} className="min-w-0 max-w-form flex-1">
           {current === "general" && <GeneralSection settings={settings} />}
-          {current === "model" && <ModelSettingsSection rt={rt} />}
+          {current === "model" && <ModelSettingsSection rt={rt} settings={settings} />}
           {current === "updates" && <UpdatesSection updater={updater} />}
           {current === "about" && <About />}
         </section>

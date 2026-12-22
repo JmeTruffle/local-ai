@@ -189,4 +189,25 @@ mod tests {
         });
         assert_ne!(a.display_key(), c.display_key());
     }
+
+    /// The DTO against the shared JSON contract (`src/shared/ipc/contract.fixture.json`).
+    #[test]
+    fn snapshot_matches_contract() {
+        let mut sample = snapshot();
+        // Exact in f32, so the JSON number is the same.
+        sample.cpu_percent = Some(12.5);
+        sample.disks = vec![DiskSpace {
+            role: DiskRole::Model,
+            mount: "Z:\\".into(),
+            available_bytes: 120_000_000_000,
+            total_bytes: 500_000_000_000,
+        }];
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../../../src/shared/ipc/contract.fixture.json"))
+                .expect("fixture json");
+        assert_eq!(
+            serde_json::to_value(sample).expect("serialize"),
+            all["resourcesSnapshot"]
+        );
+    }
 }

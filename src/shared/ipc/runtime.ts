@@ -11,7 +11,12 @@ export type ModelProfile = {
   parallel: number;
   cacheRamMib: number;
   port: number;
+  /** KV cache data type, the same for K and V. */
+  cacheType: CacheType;
 };
+
+export const CACHE_TYPES = ["f16", "q8_0"] as const;
+export type CacheType = (typeof CACHE_TYPES)[number];
 
 export type InstallSummary = {
   root: string;
@@ -146,7 +151,8 @@ function parseProfile(v: unknown): ModelProfile | null {
     !isCount(v.gpuLayers) ||
     !isCount(v.parallel) ||
     !isCount(v.cacheRamMib) ||
-    !isPort(v.port)
+    !isPort(v.port) ||
+    !(CACHE_TYPES as readonly unknown[]).includes(v.cacheType)
   ) {
     return null;
   }
@@ -158,6 +164,7 @@ function parseProfile(v: unknown): ModelProfile | null {
     parallel: v.parallel,
     cacheRamMib: v.cacheRamMib,
     port: v.port,
+    cacheType: v.cacheType as CacheType,
   };
 }
 

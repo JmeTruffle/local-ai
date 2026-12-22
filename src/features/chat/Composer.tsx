@@ -1,10 +1,18 @@
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Brain, Check, Square } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
+import type { ReasoningMode } from "@/shared/ipc/dto";
 import { cn } from "@/shared/lib/cn";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/shared/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 
 import { formatTokens } from "./format";
+import { REASONING_MODE_INFO } from "./reasoningModes";
 import { contextBlocks, contextLevel, type ContextView, contextWarning } from "./useContextInfo";
 
 const MAX_BYTES = 256 * 1024;
@@ -40,6 +48,50 @@ function ContextMeter({ view }: { view: ContextView }) {
   );
 }
 
+function ModeSwitcher({
+  modes,
+  mode,
+  onChange,
+  disabled,
+}: {
+  modes: readonly ReasoningMode[];
+  mode: ReasoningMode;
+  onChange: (mode: ReasoningMode) => void;
+  disabled: boolean;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <button
+          type="button"
+          aria-label={`Режим рассуждений: ${REASONING_MODE_INFO[mode].label}`}
+          title={disabled ? "Режим меняется после окончания генерации" : "Режим рассуждений"}
+          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-meta text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent"
+        >
+          <Brain className="size-3.5" strokeWidth={1.75} aria-hidden />
+          {REASONING_MODE_INFO[mode].label}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-64">
+        {modes.map((m) => (
+          <DropdownMenuItem
+            key={m}
+            onSelect={() => {
+              onChange(m);
+            }}
+          >
+            <Check className={cn(m !== mode && "invisible")} strokeWidth={1.75} aria-hidden />
+            <span>
+              {REASONING_MODE_INFO[m].label}
+              <span className="text-muted-foreground"> — {REASONING_MODE_INFO[m].hint}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function Composer({
   value,
   onChange,
@@ -48,6 +100,8 @@ export function Composer({
   generating,
   disabledReason,
   context,
+  mode,
+  onModeChange,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -58,7 +112,11 @@ export function Composer({
   /** Why sending is not possible now, shown above the field. */
   disabledReason: string | null;
   context: ContextView;
+  mode: ReasoningMode;
+  onModeChange: (mode: ReasoningMode) => void;
 }) {
+  // Only modes the server's template accepts; none: no switcher (as in v0.3.0).
+  const modes = context.info?.reasoningModes ?? [];
   const field = useRef<HTMLTextAreaElement>(null);
   const tooLong = new TextEncoder().encode(value).length > MAX_BYTES;
   const full = contextBlocks(context);
@@ -75,7 +133,7 @@ export function Composer({
   const warning = tooLong ? "Сообщение длиннее 256 КиБ." : contextWarning(context);
 
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-1.5 px-4 pb-3 wide:px-6">
+    <div className="mx-auto grid w-full max-w-chat gap-1.5 px-4 pb-3 wide:px-6">
       {(disabledReason ?? warning) && (
         <p
           className={cn("text-caption", disabledReason ? "text-muted-foreground" : "text-warning")}
@@ -104,7 +162,12 @@ export function Composer({
           className="max-h-60 min-h-6 w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground"
         />
         <div className="flex items-center justify-between gap-2">
-          <ContextMeter view={context} />
+          <div className="flex min-w-0 items-center gap-1">
+            {modes.length > 0 && (
+              <ModeSwitcher modes={modes} mode={mode} onChange={onModeChange} disabled={generating} />
+            )}
+            <ContextMeter view={context} />
+          </div>
           {generating ? (
             <button
               type="button"

@@ -19,7 +19,7 @@ export function advancedParameters(profile: ModelProfile): readonly (readonly [s
     ["Слои на GPU", String(profile.gpuLayers)],
     ["Параллельные запросы", String(profile.parallel)],
     ["Flash Attention", "включено"],
-    ["KV-кеш", "F16"],
+    ["KV-кеш", profile.cacheType === "q8_0" ? "Q8_0" : "F16"],
     ["Vision-проектор", "на CPU"],
     ["MTP", "выключено"],
     ["Автоподбор (--fit)", "выключен"],

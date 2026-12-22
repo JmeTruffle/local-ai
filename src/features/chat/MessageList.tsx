@@ -85,7 +85,7 @@ export function MessageList({
         }}
         className="h-full overflow-y-auto"
       >
-        <div ref={content} className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-6 wide:px-6">
+        <div ref={content} className="mx-auto grid w-full max-w-chat gap-6 px-4 py-6 wide:px-6">
           {hasEarlier && (
             <div className="flex justify-center">
               <Button variant="ghost" size="sm" onClick={onLoadEarlier}>
