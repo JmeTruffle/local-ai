@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::client::ChatClient;
 use super::reasoning::{self, ReasoningMode};
@@ -53,6 +53,11 @@ struct Server {
     template_modes: Arc<AtomicBool>,
     /// `/apply-template` and `/tokenize` answer 503 (server busy).
     counting_down: Arc<AtomicBool>,
+    /// The next N `/apply-template` requests with a `reasoning_effort`
+    /// answer HTTP 500 (`usize::MAX`: always).
+    mode_errors: Arc<AtomicUsize>,
+    /// `/apply-template` without `reasoning_effort` answers HTTP 500.
+    baseline_down: Arc<AtomicBool>,
 }
 
 fn data_lines(sse: &str) -> Vec<String> {
@@ -72,6 +77,8 @@ async fn serve() -> Server {
         disconnects: Arc::default(),
         template_modes: Arc::new(AtomicBool::new(true)),
         counting_down: Arc::default(),
+        mode_errors: Arc::default(),
+        baseline_down: Arc::default(),
     };
     let (mode, requests, disconnects, template_modes, counting_down) = (
         Arc::clone(&server.mode),
@@ -80,6 +87,10 @@ async fn serve() -> Server {
         Arc::clone(&server.template_modes),
         Arc::clone(&server.counting_down),
     );
+    let (mode_errors, baseline_down) = (
+        Arc::clone(&server.mode_errors),
+        Arc::clone(&server.baseline_down),
+    );
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let mode = *mode.lock().expect("mode");
@@ -87,16 +98,44 @@ async fn serve() -> Server {
             let disconnects = Arc::clone(&disconnects);
             let modes = template_modes.load(Ordering::SeqCst);
             let down = counting_down.load(Ordering::SeqCst);
-            tokio::spawn(handle(stream, mode, (modes, down), requests, disconnects));
+            let faults = Faults {
+                mode_errors: Arc::clone(&mode_errors),
+                baseline_down: baseline_down.load(Ordering::SeqCst),
+            };
+            tokio::spawn(handle(
+                stream,
+                mode,
+                (modes, down, faults),
+                requests,
+                disconnects,
+            ));
         }
     });
     server
 }
 
+struct Faults {
+    mode_errors: Arc<AtomicUsize>,
+    baseline_down: bool,
+}
+
+impl Faults {
+    fn rejects(&self, body: &serde_json::Value) -> bool {
+        if body.get("reasoning_effort").is_none() {
+            return self.baseline_down;
+        }
+        self.mode_errors
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n > 0).then(|| if n == usize::MAX { n } else { n - 1 })
+            })
+            .is_ok()
+    }
+}
+
 async fn handle(
     stream: TcpStream,
     mode: Mode,
-    (template_modes, counting_down): (bool, bool),
+    (template_modes, counting_down, faults): (bool, bool, Faults),
     requests: Arc<Mutex<Vec<serde_json::Value>>>,
     disconnects: Arc<Mutex<usize>>,
 ) {
@@ -139,6 +178,10 @@ async fn handle(
         "/apply-template" | "/tokenize" if counting_down => json(
             "503 Service Unavailable",
             r#"{"error":{"code":503}}"#.into(),
+        ),
+        "/apply-template" if faults.rejects(&body) => json(
+            "500 Internal Server Error",
+            r#"{"error":{"code":500}}"#.into(),
         ),
         "/apply-template" => {
             let prompt: String = body["messages"]
@@ -1210,4 +1253,91 @@ async fn without_a_trusted_budget_short_room_needs_consent() {
         .await
         .expect("fast");
     finished(&collect(&mut rx).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_the_checked_build_a_rejected_mode_is_a_failure_not_no_modes() {
+    let h = harness(true).await;
+    h.server.mode_errors.store(usize::MAX, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning, None, "unknown, not \"no modes\"");
+    let err = h
+        .send_in(None, "q", ReasoningMode::Normal)
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::ReasoningCheckFailed);
+    assert_eq!(conversations(&h), 0);
+    assert!(
+        h.server.requests.lock().expect("requests").is_empty(),
+        "nothing sent without a limit"
+    );
+    // Not cached: once the template answers, the modes are there.
+    h.server.mode_errors.store(0, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
+    assert_eq!(
+        info.reasoning.expect("checked").modes,
+        ReasoningMode::ALL.to_vec()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn elsewhere_only_a_repeated_rejection_means_no_modes() {
+    // A single HTTP 500 is retried and does not drop the modes.
+    let h = harness_with(true, super::client::IDLE_TIMEOUT, false).await;
+    h.server.mode_errors.store(1, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Fast)
+        .await
+        .expect("ctx");
+    assert_eq!(
+        info.reasoning.expect("checked").modes,
+        ReasoningMode::ALL.to_vec()
+    );
+
+    // A template that rejects the values every time, while it works without
+    // them: a confirmed incompatibility, requests go without a mode.
+    let h = harness_with(true, super::client::IDLE_TIMEOUT, false).await;
+    h.server.mode_errors.store(usize::MAX, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Deep)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning.expect("checked").modes, Vec::new());
+    let (_, mut rx, _) = h
+        .send_in(None, "q", ReasoningMode::Deep)
+        .await
+        .expect("send");
+    finished(&collect(&mut rx).await);
+    let body = last_request(&h);
+    assert!(body.get("reasoning_effort").is_none());
+    assert!(body.get("reasoning_budget_tokens").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_that_fails_even_without_a_mode_is_a_failure() {
+    let h = harness_with(true, super::client::IDLE_TIMEOUT, false).await;
+    h.server.baseline_down.store(true, Ordering::SeqCst);
+    h.server.mode_errors.store(usize::MAX, Ordering::SeqCst);
+    let info = h
+        .chat
+        .context(None, "q".into(), ReasoningMode::Normal)
+        .await
+        .expect("ctx");
+    assert_eq!(info.reasoning, None);
+    let err = h
+        .send_in(None, "q", ReasoningMode::Normal)
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::ReasoningCheckFailed);
+    assert_eq!(conversations(&h), 0);
 }

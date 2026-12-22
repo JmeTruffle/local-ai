@@ -142,4 +142,102 @@ describe("useRuntime", () => {
       });
     });
   });
+
+  describe("restartWithProfile", () => {
+    const ready = snapshot(2, {
+      state: "ready",
+      profileId: "bonsai-8k",
+      port: 8080,
+      pid: 7,
+      checks: { authEnforced: true, corsRestricted: true, modelPathMatches: true, ctxSize: 8192 },
+    });
+    const order = () => invokeMock.mock.calls.map(([name]) => name).filter((n) => n !== "runtime_overview");
+
+    async function mounted(handlersByCommand: Record<string, (args: unknown) => Promise<unknown>>) {
+      invokeMock.mockImplementation((command: string, args?: unknown) => {
+        if (command === "runtime_overview") return Promise.resolve({ ...overview, runtime: ready });
+        const handler = handlersByCommand[command];
+        return handler ? handler(args) : Promise.reject(new Error(command));
+      });
+      const hook = renderHook(() => useRuntime());
+      await waitFor(() => {
+        expect(hook.result.current.view.status).toBe("ready");
+      });
+      await waitFor(() => {
+        expect(handlers).toHaveLength(1);
+      });
+      return hook;
+    }
+
+    it("saves, stops, waits until stopped, then starts, in that order", async () => {
+      const { result } = await mounted({
+        runtime_set_profile: () => Promise.resolve({ ...overview, runtime: ready }),
+        runtime_stop: () => Promise.resolve(snapshot(3, { state: "stopping", pid: 7 })),
+        runtime_start: () =>
+          Promise.resolve(
+            snapshot(5, {
+              state: "starting",
+              phase: "preflight",
+              profileId: "bonsai-16k",
+              port: 8080,
+              pid: null,
+            }),
+          ),
+      });
+      let done: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        done = result.current.restartWithProfile("bonsai-16k");
+      });
+      await waitFor(() => {
+        expect(order()).toEqual(["runtime_set_profile", "runtime_stop"]);
+      });
+      // Not started while the old model is still stopping.
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(order()).not.toContain("runtime_start");
+      act(() => {
+        emit(snapshot(4, { state: "stopped" }));
+      });
+      await expect(done).resolves.toBe(true);
+      expect(order()).toEqual(["runtime_set_profile", "runtime_stop", "runtime_start"]);
+      expect(invokeMock).toHaveBeenCalledWith("runtime_set_profile", { profileId: "bonsai-16k" });
+      expect(invokeMock).toHaveBeenCalledWith("runtime_start", { acknowledgeWarnings: false });
+    });
+
+    it("goes no further when saving the profile fails", async () => {
+      const { result } = await mounted({
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        runtime_set_profile: () => Promise.reject({ code: "BUSY", message: "занято" }),
+      });
+      let ok: boolean | null = null;
+      await act(async () => {
+        ok = await result.current.restartWithProfile("bonsai-16k");
+      });
+      expect(ok).toBe(false);
+      expect(order()).toEqual(["runtime_set_profile"]);
+      expect(result.current.view.status === "ready" && result.current.view.actionError?.code).toBe("BUSY");
+    });
+
+    it("does not start when the stop ends in a failure", async () => {
+      const { result } = await mounted({
+        runtime_set_profile: () => Promise.resolve({ ...overview, runtime: ready }),
+        runtime_stop: () => Promise.resolve(snapshot(3, { state: "stopping", pid: 7 })),
+      });
+      let done: Promise<boolean> = Promise.resolve(true);
+      act(() => {
+        done = result.current.restartWithProfile("bonsai-16k");
+      });
+      await waitFor(() => {
+        expect(order()).toEqual(["runtime_set_profile", "runtime_stop"]);
+      });
+      act(() => {
+        emit(
+          snapshot(4, { state: "failed", code: "TERMINATION_UNCONFIRMED", message: "x", processAlive: true }),
+        );
+      });
+      await expect(done).resolves.toBe(false);
+      expect(order()).not.toContain("runtime_start");
+    });
+  });
 });

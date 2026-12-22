@@ -220,18 +220,14 @@ export function ChatPage({
   // including a reply that finished, failed or was cancelled under the same
   // id) and the running model.
   const leaf = messages.at(-1);
-  const context = useContextInfo(
-    conversationId,
-    draft,
-    [
-      leaf?.id ?? 0,
-      leaf?.status ?? "",
-      leaf?.content.length ?? 0,
-      runtime?.generation ?? 0,
-      runtime?.state.state ?? "",
-    ].join(":"),
-    mode,
-  );
+  const branchKey = [
+    leaf?.id ?? 0,
+    leaf?.status ?? "",
+    leaf?.content.length ?? 0,
+    runtime?.generation ?? 0,
+    runtime?.state.state ?? "",
+  ].join(":");
+  const context = useContextInfo(conversationId, draft, branchKey, mode);
 
   // A new chat is stored with its first message: show it as a normal chat.
   useEffect(() => {
@@ -241,28 +237,36 @@ export function ChatPage({
   }, [conversationId, live, onConversationCreated]);
 
   // A request refused for want of a working reasoning limit (Р6), kept for
-  // the user's choice.
+  // the user's choice. The consent belongs to that exact request: the chat,
+  // the draft, the branch, the running model and the mode it was refused
+  // with. Any change makes it stale and it is no longer offered.
   const [refused, setRefused] = useState<{ request: GenerationRequest; key: string } | null>(null);
+  const consentKey = (text: string, runMode: ReasoningMode) =>
+    JSON.stringify([draftKey, text, branchKey, runMode]);
   const submit = useCallback(
     (request: GenerationRequest, runMode: ReasoningMode, allowUnlimited = false) => {
       setRefused(null);
+      // For a new message the draft is its text (it is put back on refusal).
+      const key = consentKey(request.kind === "send" ? request.text : draft, runMode);
       if (request.kind === "send") setDraft("");
       void generationStore.start(request, runMode, allowUnlimited).then((id) => {
         if (id !== null) return;
         if (request.kind === "send") setDraft(request.text);
         if (generationStore.getState().startError?.code === "REASONING_LIMIT_UNSUPPORTED") {
-          setRefused({ request, key: draftKey });
+          setRefused({ request, key });
         }
       });
     },
-    // setDraft writes the draft of the chat open now, like `draftKey`.
+    // setDraft and consentKey only read what is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftKey],
+    [draftKey, draft, branchKey],
   );
   const send = () => {
     submit({ kind: "send", conversationId, text: draft }, mode);
   };
-  const consent = refused?.key === draftKey ? refused.request : null;
+  const consent = refused?.key === consentKey(draft, mode) ? refused.request : null;
+  // A refusal whose consent went stale is not an error to show either.
+  const staleRefusal = consent === null && generation.startError?.code === "REASONING_LIMIT_UNSUPPORTED";
   const startNewChat = useCallback(
     (text: string | null) => {
       setRefused(null);
@@ -273,36 +277,30 @@ export function ChatPage({
     [onNewChat],
   );
 
-  // «Переключить на профиль N K» (Р7): the profile is chosen, the model is
-  // stopped and started again with it once it has stopped.
-  const restartPending = useRef(false);
-  const runtimeState = runtime?.state.state;
-  const startRuntime = rt.start;
-  useEffect(() => {
-    if (!restartPending.current) return;
-    if (runtimeState === "stopped") {
-      restartPending.current = false;
-      startRuntime(false);
-    } else if (runtimeState === "failed" || runtimeState === "external") {
-      restartPending.current = false;
-    }
-  }, [runtimeState, startRuntime]);
+  // «Переключить на профиль N K» (Р7): save the profile, stop, start, each
+  // step after the previous one succeeded (useRuntime). One switch at a time.
+  const [switching, setSwitching] = useState(false);
+  const switchingRef = useRef(false);
   const bigger = rt.view.status === "ready" ? biggerProfile(rt.view.settings.profiles, runtime?.state) : null;
-  const setProfile = rt.setProfile;
-  const stopRuntime = rt.stop;
+  const restartWithProfile = rt.restartWithProfile;
   const switchProfile = useMemo(
     () =>
       bigger === null
         ? null
         : {
             label: `Переключить на профиль «${bigger.name}»`,
+            busy: switching,
             run: () => {
-              setProfile(bigger.id);
-              restartPending.current = true;
-              stopRuntime();
+              if (switchingRef.current) return;
+              switchingRef.current = true;
+              setSwitching(true);
+              void restartWithProfile(bigger.id).finally(() => {
+                switchingRef.current = false;
+                setSwitching(false);
+              });
             },
           },
-    [bigger, setProfile, stopRuntime],
+    [bigger, restartWithProfile, switching],
   );
   const modes = context.info?.reasoning?.modes ?? [];
   const canFast = modes.includes("fast");
@@ -436,7 +434,8 @@ export function ChatPage({
           }}
         />
       ) : (
-        generation.startError && (
+        generation.startError &&
+        !staleRefusal && (
           <ErrorLine error={generation.startError} onDismiss={generationStore.clearStartError} />
         )
       )}

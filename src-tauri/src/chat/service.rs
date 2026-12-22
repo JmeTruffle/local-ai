@@ -170,7 +170,8 @@ pub struct ChatService {
     /// Set by `shutdown`: no new requests while the app exits.
     closing: AtomicBool,
     counts: Mutex<CountCache>,
-    /// Tests only: trust the budget of any server (the fake one is external).
+    /// Tests only: treat any server as the checked build (the fake one is
+    /// external): its budget is trusted and a mode rejection is a failure.
     trust_any_budget: bool,
 }
 
@@ -871,28 +872,48 @@ impl ChatService {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
+        let failed = || {
+            error(
+                ErrorCode::ReasoningCheckFailed,
+                "Не удалось проверить, какие режимы рассуждения поддерживает сервер. \
+                 Повторите отправку",
+            )
+        };
         let probe = [(Role::User, "ping".to_owned())];
+        // The template must work without the field first: then an error with
+        // a mode is about the mode, not a busy or broken server.
+        match self.client.apply_template(target, &probe, None).await {
+            Ok(_) => {}
+            Err(ClientError::Server {
+                status: 404 | 501, ..
+            }) => {
+                // No `/apply-template` at all: a definite "no modes".
+                self.lock_counts().modes = Some((endpoint.generation, Vec::new()));
+                return Ok(ReasoningSupport {
+                    modes: Vec::new(),
+                    budget,
+                });
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "reasoning capability check failed");
+                return Err(failed());
+            }
+        }
+        // The checked build with the Bonsai template accepts every mode, so a
+        // rejection there is a failure, never a reason to drop the modes.
+        let trusted =
+            self.trust_any_budget || reasoning::budget_verified(endpoint.build_commit.as_deref());
         let mut prompts = Vec::new();
         for mode in ReasoningMode::ALL {
-            match self.client.apply_template(target, &probe, Some(mode)).await {
-                Ok(prompt) => prompts.push(prompt),
-                // A definite answer: the Bonsai template fails unknown values
-                // with HTTP 500; a server without the endpoint says 404.
-                Err(
-                    err @ (ClientError::Server { status: ..=501, .. }
-                    | ClientError::Invalid(_)
-                    | ClientError::TooLarge),
-                ) => {
-                    tracing::info!(error = %err, "reasoning modes not supported by the template");
+            match self.probe_mode(target, &probe, mode).await {
+                ModeProbe::Prompt(prompt) => prompts.push(prompt),
+                ModeProbe::Rejected(reason) if !trusted => {
+                    tracing::info!(%reason, "reasoning modes not supported by the template");
                     break;
                 }
-                Err(err) => {
-                    tracing::warn!(error = %err, "reasoning capability check failed");
-                    return Err(error(
-                        ErrorCode::ReasoningCheckFailed,
-                        "Не удалось проверить, какие режимы рассуждения поддерживает сервер. \
-                         Повторите отправку",
-                    ));
+                ModeProbe::Rejected(reason) | ModeProbe::Failed(reason) => {
+                    tracing::warn!(%reason, "reasoning capability check failed");
+                    return Err(failed());
                 }
             }
         }
@@ -907,6 +928,34 @@ impl ChatService {
         };
         self.lock_counts().modes = Some((endpoint.generation, modes.clone()));
         Ok(ReasoningSupport { modes, budget })
+    }
+
+    /// One mode of the capability check. The template rejecting the value
+    /// (HTTP 400, 422 or 500, or an answer that is not a prompt) is taken as
+    /// definite only if it repeats: a single HTTP 500 may be a hiccup of a
+    /// working server. Anything else (no connection, timeout, busy) is a
+    /// failure to be checked again later.
+    async fn probe_mode(
+        &self,
+        target: Target<'_>,
+        probe: &[(Role, String)],
+        mode: ReasoningMode,
+    ) -> ModeProbe {
+        let mut last = String::new();
+        for _ in 0..2 {
+            match self.client.apply_template(target, probe, Some(mode)).await {
+                Ok(prompt) => return ModeProbe::Prompt(prompt),
+                Err(
+                    err @ (ClientError::Server {
+                        status: 400 | 422 | 500,
+                        ..
+                    }
+                    | ClientError::Invalid(_)),
+                ) => last = err.to_string(),
+                Err(err) => return ModeProbe::Failed(err.to_string()),
+            }
+        }
+        ModeProbe::Rejected(last)
     }
 
     async fn count_prompt(
@@ -929,6 +978,15 @@ impl ChatService {
         self.lock_counts().prompt = Some((key, tokens));
         Some(tokens)
     }
+}
+
+/// Outcome of checking one reasoning mode against the template.
+enum ModeProbe {
+    Prompt(String),
+    /// The template rejected the value twice.
+    Rejected(String),
+    /// The check itself did not work.
+    Failed(String),
 }
 
 /// A conversation opened in the chat page.

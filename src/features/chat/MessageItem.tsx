@@ -23,7 +23,7 @@ export type MessageActions = {
     /** `null` when the server has no modes. */
     onRetryFast: ((assistantMessageId: number) => void) | null;
     /** `null` when no profile has a larger context. */
-    switchProfile: { label: string; run: () => void } | null;
+    switchProfile: { label: string; busy: boolean; run: () => void } | null;
   };
 };
 
@@ -239,8 +239,14 @@ function ContextFullActions({
         </Button>
       )}
       {switchProfile && (
-        <Button size="sm" variant="outline" disabled={locked} onClick={switchProfile.run}>
-          {switchProfile.label}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked || switchProfile.busy}
+          aria-busy={switchProfile.busy}
+          onClick={switchProfile.run}
+        >
+          {switchProfile.busy ? "Переключение профиля…" : switchProfile.label}
         </Button>
       )}
     </div>

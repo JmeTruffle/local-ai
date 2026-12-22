@@ -221,6 +221,40 @@ describe("App", () => {
       expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
     });
 
+    it("drops a consent once the draft or the mode changes, and never sends the old text", async () => {
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: () =>
+          rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      await user.type(box, "старый текст{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      // Editing the draft: the consent was for the old text.
+      await user.type(box, " и ещё");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      await user.type(box, "{Enter}");
+      expect(calls("chat_send")).toHaveLength(2);
+      expect(calls("chat_send")[1]?.[1]).toMatchObject({
+        text: "старый текст и ещё",
+        allowUnlimitedReasoning: false,
+      });
+      // Changing the mode drops it too.
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: /^Режим рассуждений: / }));
+      await user.click(await screen.findByRole("menuitem", { name: /Глубокий/ }));
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      expect(calls("chat_send")).toHaveLength(2);
+    });
+
     it("reverts the mode and explains when it cannot be saved", async () => {
       route({
         runtime_overview: readyOverview,

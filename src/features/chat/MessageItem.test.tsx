@@ -46,7 +46,7 @@ describe("MessageItem", () => {
   it("offers a new chat, a fast retry and a larger profile when the context is full", async () => {
     const user = userEvent.setup();
     const run = vi.fn();
-    const a = actions({ switchProfile: { label: "Переключить на профиль «Bonsai 16K»", run } });
+    const a = actions({ switchProfile: { label: "Переключить на профиль «Bonsai 16K»", busy: false, run } });
     show(filled, a);
     expect(screen.getByText(/^Контекст заполнен/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Новый чат" }));
@@ -55,6 +55,16 @@ describe("MessageItem", () => {
     expect(a.contextFull.onNewChat).toHaveBeenCalledTimes(1);
     expect(a.contextFull.onRetryFast).toHaveBeenCalledWith(filled.id);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a second profile switch while one is running", () => {
+    const run = vi.fn();
+    show(
+      filled,
+      actions({ switchProfile: { label: "Переключить на профиль «Bonsai 16K»", busy: true, run } }),
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Переключение профиля…" });
+    expect(button.disabled).toBe(true);
   });
 
   it("offers only what applies and nothing for an ordinary end", () => {

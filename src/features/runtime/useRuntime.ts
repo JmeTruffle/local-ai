@@ -36,7 +36,16 @@ export type UseRuntime = {
   stop: () => void;
   connect: () => void;
   disconnect: () => void;
+  /**
+   * Saves `profileId` as active, stops the running model and starts it with
+   * that profile, each step only after the previous one succeeded. Resolves
+   * `false` on the first failure (shown as the action error) without going on.
+   */
+  restartWithProfile: (profileId: string) => Promise<boolean>;
 };
+
+/** How long a restart waits for the model to stop (the supervisor's own timeout is shorter). */
+export const RESTART_STOP_WAIT_MS = 60_000;
 
 /** Keeps the newest snapshot: events and command replies may arrive in any order. */
 function newer(current: RuntimeSnapshot, next: RuntimeSnapshot): RuntimeSnapshot {
@@ -49,9 +58,12 @@ export function useRuntime(): UseRuntime {
   // Snapshots that arrive before the first overview are kept here.
   const latestEvent = useRef<RuntimeSnapshot | null>(null);
 
+  // Waiters for a state change (restart waits for the stop to finish).
+  const waiters = useRef(new Set<(snapshot: RuntimeSnapshot) => void>());
   const applySnapshot = useCallback((snapshot: RuntimeSnapshot) => {
     if (latestEvent.current === null || snapshot.seq > latestEvent.current.seq) {
       latestEvent.current = snapshot;
+      for (const waiter of [...waiters.current]) waiter(snapshot);
     }
     setView((prev) => (prev.status === "ready" ? { ...prev, runtime: newer(prev.runtime, snapshot) } : prev));
   }, []);
@@ -110,17 +122,58 @@ export function useRuntime(): UseRuntime {
     setLoadToken((token) => token + 1);
   }, []);
 
-  const run = useCallback(<T>(action: () => Promise<IpcResult<T>>, apply: (value: T) => void) => {
-    setView((prev) => (prev.status === "ready" ? { ...prev, pending: true, actionError: null } : prev));
-    void action().then((result) => {
+  const call = useCallback(
+    async <T>(action: () => Promise<IpcResult<T>>, apply: (value: T) => void): Promise<boolean> => {
+      setView((prev) => (prev.status === "ready" ? { ...prev, pending: true, actionError: null } : prev));
+      const result = await action();
       if (result.ok) apply(result.value);
       setView((prev) =>
         prev.status === "ready"
           ? { ...prev, pending: false, actionError: result.ok ? null : result.error }
           : prev,
       );
-    });
-  }, []);
+      return result.ok;
+    },
+    [],
+  );
+  const run = useCallback(
+    <T>(action: () => Promise<IpcResult<T>>, apply: (value: T) => void) => {
+      void call(action, apply);
+    },
+    [call],
+  );
+
+  /** Resolves with the first snapshot (current or later) that is not "stopping"; `null` on timeout. */
+  const settled = useCallback(
+    () =>
+      new Promise<RuntimeSnapshot | null>((resolve) => {
+        const done = (snapshot: RuntimeSnapshot | null) => {
+          clearTimeout(timer);
+          waiters.current.delete(check);
+          resolve(snapshot);
+        };
+        const check = (snapshot: RuntimeSnapshot) => {
+          if (snapshot.state.state !== "stopping") done(snapshot);
+        };
+        const timer = setTimeout(() => {
+          done(null);
+        }, RESTART_STOP_WAIT_MS);
+        waiters.current.add(check);
+        if (latestEvent.current !== null) check(latestEvent.current);
+      }),
+    [],
+  );
+
+  const restartWithProfile = useCallback(
+    async (profileId: string) => {
+      if (!(await call(() => ipc.setActiveProfile(profileId), applyOverview))) return false;
+      if (!(await call(ipc.stopRuntime, applySnapshot))) return false;
+      const after = await settled();
+      if (after?.state.state !== "stopped") return false;
+      return call(() => ipc.startRuntime(false), applySnapshot);
+    },
+    [call, applyOverview, applySnapshot, settled],
+  );
 
   return {
     view,
@@ -152,5 +205,6 @@ export function useRuntime(): UseRuntime {
     disconnect: () => {
       run(ipc.disconnectExternal, applySnapshot);
     },
+    restartWithProfile,
   };
 }
