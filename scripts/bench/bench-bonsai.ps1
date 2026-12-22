@@ -509,10 +509,23 @@ function Start-OwnServer($Install, $Cfg, $Dir, $Smi) {
         $script:Server = Start-Process -FilePath $Install.Exe -ArgumentList $argLine -NoNewWindow -PassThru `
             -WorkingDirectory $Dir -RedirectStandardOutput (Join-Path $Dir "server-$($Cfg.Id).out.log") `
             -RedirectStandardError (Join-Path $Dir "server-$($Cfg.Id).log")
+        # Windows PowerShell keeps ExitCode empty unless the handle was read early.
+        $null = $script:Server.Handle
     } finally {
         Remove-Item Env:LLAMA_API_KEY -ErrorAction SilentlyContinue
         foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
     }
+}
+
+# Plain strings only: Get-Content lines carry PSDrive/PSProvider notes, and
+# Windows PowerShell 5.1 ConvertTo-Json walks into them and never finishes.
+function Get-FileTail([string]$Path, [int]$Count) {
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { $lines = (New-Object System.IO.StreamReader($fs)).ReadToEnd() -split "`r?`n" } finally { $fs.Dispose() }
+        $lines = @($lines | Where-Object { $_ -ne "" })
+        return [string[]]@($lines | Select-Object -Last $Count)
+    } catch { return @() }
 }
 
 # Resource monitor. A background runspace samples RAM, VRAM and shared GPU
@@ -907,12 +920,14 @@ function Main {
                     $entry.loaded = [ordered]@{ memory = (Get-MemoryState); gpu = (Get-GpuState $smi); sharedGpuServerMiB = $sync.SharedBase; server = (Get-ProcessMemory $serverPid) }
                     Write-Step ("загружено за {0} с; VRAM {1}/{2} MiB; свободно RAM {3} MiB" -f $entry.loadSeconds, $entry.loaded.gpu.vramUsedMiB, $entry.loaded.gpu.vramTotalMiB, $entry.loaded.memory.ramFreeMiB)
                     $deadline = (Get-Date).AddMinutes($ConfigMinutes)
-                    if ($doProbe) { $report.probe = Invoke-Probe $cfg $guard; & $save }
+                    # Speed first: the probe ends with a prompt that fills the whole
+                    # context, which crashed B16 twice on the owner's PC.
                     if ($doPerf) {
                         $perf = Invoke-Perf $cfg $guard $deadline
                         $entry.perf = $perf.runs; $entry.deterministic = $perf.deterministic
                         if ($perf.aborted) { throw $perf.aborted }
                     }
+                    if ($doProbe) { $report.probe = Invoke-Probe $cfg $guard; & $save }
                     if ($doQuality) {
                         $answers = Invoke-Quality $cfg $qualityModes[$cfg.Id] $guard
                         $report.quality += $answers
@@ -927,7 +942,7 @@ function Main {
                     if ($_.Exception.Message -match "RAM|VRAM|shared") { $resourceAborts++ }
                     Write-Step "!!! $($cfg.Id): $($entry.status)"
                     $logFile = Join-Path $OutDir "server-$($cfg.Id).log"
-                    if (Test-Path -LiteralPath $logFile) { $entry.serverLogTail = @(Get-Content -LiteralPath $logFile -Tail 15) }
+                    if (Test-Path -LiteralPath $logFile) { $entry.serverLogTail = @(Get-FileTail $logFile 15) }
                 } finally {
                     # Stop the monitor before reading its samples: enumerating
                     # the list while the runspace appends to it throws.
@@ -965,7 +980,7 @@ function Main {
     Write-Host ""
     Write-Host "Итог (медианы прогретых запросов; холодный отдельно):"
     foreach ($c in $report.configs) {
-        Write-Host ("{0,-6} {1}  загрузка {2} с  пик VRAM {3} MiB" -f $c.id, $c.status, $c.loadSeconds, $c.gpuPeak.vramPeakMiB)
+        Write-Host ("{0,-6} {1}  загрузка {2} с  пик VRAM {3} MiB" -f $c.id, $c.status, $c.loadSeconds, $c.monitor.vramPeakMiB)
         if ($c.perf) {
             foreach ($p in @("P1", "P2", "P3", "P4")) {
                 $cold = $c.perf | Where-Object { $_.prompt -eq $p -and $_.kind -eq "cold" } | Select-Object -First 1
