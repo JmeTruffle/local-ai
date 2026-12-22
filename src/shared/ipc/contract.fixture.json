@@ -431,7 +431,7 @@
   "chatContext": {
     "limit": 8192,
     "prompt": 87,
-    "reasoningModes": ["fast", "normal", "deep"]
+    "reasoning": { "modes": ["fast", "normal", "deep"], "budget": true }
   },
   "resourcesSnapshot": {
     "version": 1,

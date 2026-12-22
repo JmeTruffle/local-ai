@@ -101,8 +101,15 @@ export type ActiveGeneration = {
 export type ContextInfo = {
   limit: number | null;
   prompt: number | null;
+  /** `null` while unknown: no server, or the check failed (it is repeated). */
+  reasoning: ReasoningSupport | null;
+};
+
+export type ReasoningSupport = {
   /** Modes the server's template accepts; empty: no switcher. */
-  reasoningModes: ReasoningMode[];
+  modes: ReasoningMode[];
+  /** The reasoning limit works (checked build of our own server). */
+  budget: boolean;
 };
 
 export type ChatEvent =
@@ -342,9 +349,11 @@ export function parseActive(v: unknown): ActiveGeneration | null | undefined {
 
 export function parseContextInfo(v: unknown): ContextInfo | null {
   if (!isRecord(v) || !nullable(v.limit, isCount) || !nullable(v.prompt, isCount)) return null;
-  const reasoningModes = parseList(v.reasoningModes, (m) => (isReasoningMode(m) ? m : null));
-  if (reasoningModes === null) return null;
-  return { limit: v.limit, prompt: v.prompt, reasoningModes };
+  if (v.reasoning === null) return { limit: v.limit, prompt: v.prompt, reasoning: null };
+  if (!isRecord(v.reasoning) || typeof v.reasoning.budget !== "boolean") return null;
+  const modes = parseList(v.reasoning.modes, (m) => (isReasoningMode(m) ? m : null));
+  if (modes === null) return null;
+  return { limit: v.limit, prompt: v.prompt, reasoning: { modes, budget: v.reasoning.budget } };
 }
 
 const parseUnit = (v: unknown): true | null => (v === null ? true : null);
@@ -402,9 +411,15 @@ export type GenerationRequest =
  * events of an older request can never be mistaken for this one; they may come
  * before the command's own result.
  */
+export type ReasoningChoice = {
+  mode: ReasoningMode;
+  /** The user agreed to reason without a working limit on short room (Р6). */
+  allowUnlimited: boolean;
+};
+
 export function startGeneration(
   request: GenerationRequest,
-  reasoningMode: ReasoningMode,
+  { mode: reasoningMode, allowUnlimited: allowUnlimitedReasoning }: ReasoningChoice,
   onEvent: (event: ChatEvent) => void,
 ): Promise<IpcResult<Started>> {
   const channel = new Channel<unknown>();
@@ -418,6 +433,7 @@ export function startGeneration(
         conversationId: request.conversationId,
         text: request.text,
         reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
     case "edit":
@@ -425,12 +441,14 @@ export function startGeneration(
         userMessageId: request.userMessageId,
         text: request.text,
         reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
     case "regenerate":
       return call("chat_regenerate", parseStarted, {
         assistantMessageId: request.assistantMessageId,
         reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
   }

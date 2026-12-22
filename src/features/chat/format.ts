@@ -60,7 +60,7 @@ export function replyNotice(message: Message): string | null {
     case "complete":
       if (message.finishReason !== "length") return null;
       return contextFilled(message)
-        ? "Контекст заполнен: ответ оборван. Полученный текст сохранён; для продолжения начните новый чат."
+        ? "Контекст заполнен: ответ оборван. Полученный текст сохранён."
         : "Ответ обрезан: достигнут лимит контекста или токенов.";
     case "streaming":
       return null;
@@ -72,7 +72,7 @@ export function replyNotice(message: Message): string | null {
  * means the context ran out (Р7). Checked by the numbers, not assumed: an
  * external server may have its own limit.
  */
-function contextFilled(message: Message): boolean {
+export function contextFilled(message: Message): boolean {
   if (message.usage === null || message.ctxSize === null) return false;
   return message.usage.promptTokens + message.usage.completionTokens >= message.ctxSize - 1;
 }
@@ -96,7 +96,7 @@ export function replyDetails(message: Message, modeLabel: string | null): string
   if (modeLabel !== null) lines.push(`Режим — ${modeLabel}`);
   if (message.reasoningMs !== null) lines.push(`Рассуждение — ${seconds(message.reasoningMs)}`);
   if (message.reasoningBudget !== null) {
-    lines.push(`Рассуждение ограничено ${count(message.reasoningBudget)} ток.`);
+    lines.push(`Лимит рассуждения — ${count(message.reasoningBudget)} ток.`);
   }
   if (message.decodeTps !== null) lines.push(`Генерация — ${rate(message.decodeTps)}`);
   if (message.promptTps !== null) {

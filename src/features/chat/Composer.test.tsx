@@ -70,7 +70,7 @@ describe("Composer", () => {
       <Harness
         onSend={onSend}
         onStop={vi.fn()}
-        context={{ limit: 8192, prompt: 7510, reasoningModes: [] }}
+        context={{ limit: 8192, prompt: 7510, reasoning: { modes: [], budget: true } }}
       />,
     );
     expect(screen.getByRole("status").textContent).toMatch(/почти заполнен/);
@@ -85,7 +85,7 @@ describe("Composer", () => {
       <Harness
         onSend={onSend}
         onStop={vi.fn()}
-        context={{ limit: 8192, prompt: 8195, reasoningModes: [] }}
+        context={{ limit: 8192, prompt: 8195, reasoning: { modes: [], budget: true } }}
       />,
     );
     expect(screen.getByRole("status").textContent).toMatch(/не поместится/);
@@ -100,7 +100,7 @@ describe("Composer", () => {
       <Harness
         onSend={onSend}
         onStop={vi.fn()}
-        context={{ limit: null, prompt: null, reasoningModes: [] }}
+        context={{ limit: null, prompt: null, reasoning: { modes: [], budget: true } }}
       />,
     );
     await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "вопрос{Enter}");
@@ -114,7 +114,7 @@ describe("Composer", () => {
       <Harness
         onSend={onSend}
         onStop={vi.fn()}
-        context={{ limit: 8192, prompt: 8195, reasoningModes: [] }}
+        context={{ limit: 8192, prompt: 8195, reasoning: { modes: [], budget: true } }}
         current={false}
       />,
     );
@@ -131,7 +131,7 @@ describe("Composer", () => {
         onSend={vi.fn()}
         onStop={vi.fn()}
         onModeChange={onModeChange}
-        context={{ limit: 16384, prompt: 100, reasoningModes: [] }}
+        context={{ limit: 16384, prompt: 100, reasoning: { modes: [], budget: true } }}
       />,
     );
     expect(screen.queryByRole("button", { name: /Режим рассуждений/ })).toBeNull();
@@ -141,7 +141,11 @@ describe("Composer", () => {
         onSend={vi.fn()}
         onStop={vi.fn()}
         onModeChange={onModeChange}
-        context={{ limit: 16384, prompt: 100, reasoningModes: ["fast", "normal", "deep"] }}
+        context={{
+          limit: 16384,
+          prompt: 100,
+          reasoning: { modes: ["fast", "normal", "deep"], budget: true },
+        }}
       />,
     );
     await user.click(screen.getByRole("button", { name: "Режим рассуждений: Обычный" }));
@@ -154,7 +158,11 @@ describe("Composer", () => {
         onStop={vi.fn()}
         generating
         onModeChange={onModeChange}
-        context={{ limit: 16384, prompt: 100, reasoningModes: ["fast", "normal", "deep"] }}
+        context={{
+          limit: 16384,
+          prompt: 100,
+          reasoning: { modes: ["fast", "normal", "deep"], budget: true },
+        }}
       />,
     );
     expect(
@@ -169,7 +177,7 @@ describe("Composer", () => {
       <Harness
         onSend={onSend}
         onStop={vi.fn()}
-        context={{ limit: 16384, prompt: 15000, reasoningModes: [] }}
+        context={{ limit: 16384, prompt: 15000, reasoning: { modes: [], budget: true } }}
       />,
     );
     expect(screen.getByRole("status").textContent).toMatch(
@@ -177,5 +185,34 @@ describe("Composer", () => {
     );
     await user.type(screen.getByRole("textbox", { name: "Сообщение" }), "вопрос{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns early when the server has no working reasoning limit and room is short", () => {
+    const modes = ["fast", "normal", "deep"] as ReasoningMode[];
+    const { rerender } = render(
+      <Harness
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        context={{ limit: 16384, prompt: 9000, reasoning: { modes, budget: false } }}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toMatch(/не поддерживает лимит рассуждения/);
+    // Enough room (≥ 2048 + 6144) or a working limit: no warning.
+    rerender(
+      <Harness
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        context={{ limit: 16384, prompt: 8000, reasoning: { modes, budget: false } }}
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(
+      <Harness
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        context={{ limit: 16384, prompt: 9000, reasoning: { modes, budget: true } }}
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

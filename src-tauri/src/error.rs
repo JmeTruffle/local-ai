@@ -30,6 +30,8 @@ pub enum ErrorCode {
     ServerError,
     ResponseInvalid,
     ResponseTooLarge,
+    ReasoningCheckFailed,
+    ReasoningLimitUnsupported,
     NotFound,
     Internal,
 }

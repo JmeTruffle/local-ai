@@ -12,7 +12,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 
 import { formatTokens } from "./format";
-import { REASONING_MODE_INFO } from "./reasoningModes";
+import { REASONING_MODE_INFO, unlimitedReasoningWarning } from "./reasoningModes";
 import { contextBlocks, contextLevel, type ContextView, contextWarning } from "./useContextInfo";
 
 const MAX_BYTES = 256 * 1024;
@@ -102,6 +102,7 @@ export function Composer({
   context,
   mode,
   onModeChange,
+  consentShown = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -114,9 +115,11 @@ export function Composer({
   context: ContextView;
   mode: ReasoningMode;
   onModeChange: (mode: ReasoningMode) => void;
+  /** The consent line for unlimited reasoning is shown above: no early warning. */
+  consentShown?: boolean;
 }) {
   // Only modes the server's template accepts; none: no switcher (as in v0.3.0).
-  const modes = context.info?.reasoningModes ?? [];
+  const modes = context.info?.reasoning?.modes ?? [];
   const field = useRef<HTMLTextAreaElement>(null);
   const tooLong = new TextEncoder().encode(value).length > MAX_BYTES;
   const full = contextBlocks(context);
@@ -130,7 +133,10 @@ export function Composer({
     el.style.height = `${el.scrollHeight}px`;
   }, [value]);
 
-  const warning = tooLong ? "Сообщение длиннее 256 КиБ." : contextWarning(context);
+  const warning = tooLong
+    ? "Сообщение длиннее 256 КиБ."
+    : (contextWarning(context) ??
+      (context.current && !consentShown ? unlimitedReasoningWarning(context.info, mode) : null));
 
   return (
     <div className="mx-auto grid w-full max-w-chat gap-1.5 px-4 pb-3 wide:px-6">

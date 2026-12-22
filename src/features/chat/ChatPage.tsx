@@ -1,7 +1,7 @@
-import { Ellipsis, Pencil, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Ellipsis, Pencil, Trash2, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { chatSetReasoningMode, openExternalUrl } from "@/shared/ipc/chat";
+import { chatSetReasoningMode, type GenerationRequest, openExternalUrl } from "@/shared/ipc/chat";
 import type { IpcError, ReasoningMode } from "@/shared/ipc/dto";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
@@ -20,6 +20,7 @@ import type { UseRuntime } from "@/features/runtime/useRuntime";
 import { Composer } from "./Composer";
 import { DeleteDialog, LinkDialog, RenameDialog } from "./ConversationDialogs";
 import { generationStore, useGeneration } from "./generationStore";
+import { biggerProfile } from "./biggerProfile";
 import type { MessageActions } from "./MessageItem";
 import { MessageList } from "./MessageList";
 import { useContextInfo } from "./useContextInfo";
@@ -38,6 +39,50 @@ function ErrorLine({ error, onDismiss }: { error: IpcError; onDismiss: () => voi
           <Button variant="ghost" size="sm" onClick={onDismiss}>
             Скрыть
           </Button>
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
+}
+
+/**
+ * Р6: the server has no working reasoning limit and the room is short. The
+ * request was refused before anything was stored; it goes only on an explicit
+ * choice.
+ */
+function UnlimitedConsent({
+  message,
+  onSendUnlimited,
+  onSendFast,
+  onNewChat,
+  onCancel,
+}: {
+  message: string;
+  onSendUnlimited: () => void;
+  onSendFast: () => void;
+  onNewChat: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="mx-auto w-full max-w-chat px-4 pb-2 wide:px-6">
+      <Alert variant="warning">
+        <TriangleAlert strokeWidth={1.75} aria-hidden />
+        <AlertDescription className="grid gap-2">
+          <span>{message}. Отправить всё равно?</span>
+          <span className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={onSendUnlimited}>
+              Отправить без лимита
+            </Button>
+            <Button size="sm" variant="outline" onClick={onSendFast}>
+              Отправить в режиме «Быстрый»
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onNewChat}>
+              Новый чат
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onCancel}>
+              Отмена
+            </Button>
+          </span>
         </AlertDescription>
       </Alert>
     </div>
@@ -90,6 +135,7 @@ export function ChatPage({
   onConversationCreated,
   onConversationDeleted,
   onOpenModels,
+  onNewChat,
   rt,
   history,
   defaultMode,
@@ -99,6 +145,8 @@ export function ChatPage({
   onConversationCreated: (id: number) => void;
   onConversationDeleted: () => void;
   onOpenModels: () => void;
+  /** Opens a new empty chat. */
+  onNewChat: () => void;
   rt: UseRuntime;
   history: UseConversations;
   /** Reasoning mode of a chat that has not chosen one (settings). */
@@ -139,10 +187,25 @@ export function ChatPage({
   // own stored choice, then the default from settings.
   const [picked, setPicked] = useState<{ key: string; mode: ReasoningMode } | null>(null);
   const mode = picked?.key === draftKey ? picked.mode : (ready?.conversation.reasoningMode ?? defaultMode);
+  // A failed save is shown and the shown mode goes back to the stored one;
+  // only the answer to the latest change counts.
+  const [modeError, setModeError] = useState<IpcError | null>(null);
+  const modeSave = useRef(0);
   const changeMode = (next: ReasoningMode) => {
+    const previous = mode;
     setPicked({ key: draftKey, mode: next });
+    setModeError(null);
     // A new chat stores its mode with the first message.
-    if (conversationId !== null) void chatSetReasoningMode(conversationId, next);
+    if (conversationId === null) return;
+    const own = ++modeSave.current;
+    void chatSetReasoningMode(conversationId, next).then((result) => {
+      if (result.ok || own !== modeSave.current) return;
+      setPicked({ key: draftKey, mode: previous });
+      setModeError({
+        ...result.error,
+        message: `Не удалось сохранить режим рассуждения: ${result.error.message}`,
+      });
+    });
   };
   const messages = useMemo(
     () =>
@@ -177,13 +240,72 @@ export function ChatPage({
     }
   }, [conversationId, live, onConversationCreated]);
 
+  // A request refused for want of a working reasoning limit (Р6), kept for
+  // the user's choice.
+  const [refused, setRefused] = useState<{ request: GenerationRequest; key: string } | null>(null);
+  const submit = useCallback(
+    (request: GenerationRequest, runMode: ReasoningMode, allowUnlimited = false) => {
+      setRefused(null);
+      if (request.kind === "send") setDraft("");
+      void generationStore.start(request, runMode, allowUnlimited).then((id) => {
+        if (id !== null) return;
+        if (request.kind === "send") setDraft(request.text);
+        if (generationStore.getState().startError?.code === "REASONING_LIMIT_UNSUPPORTED") {
+          setRefused({ request, key: draftKey });
+        }
+      });
+    },
+    // setDraft writes the draft of the chat open now, like `draftKey`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftKey],
+  );
   const send = () => {
-    const text = draft;
-    setDraft("");
-    void generationStore.start({ kind: "send", conversationId, text }, mode).then((id) => {
-      if (id === null) setDraft(text);
-    });
+    submit({ kind: "send", conversationId, text: draft }, mode);
   };
+  const consent = refused?.key === draftKey ? refused.request : null;
+  const startNewChat = useCallback(
+    (text: string | null) => {
+      setRefused(null);
+      generationStore.clearStartError();
+      if (text !== null) drafts.set("new", text);
+      onNewChat();
+    },
+    [onNewChat],
+  );
+
+  // «Переключить на профиль N K» (Р7): the profile is chosen, the model is
+  // stopped and started again with it once it has stopped.
+  const restartPending = useRef(false);
+  const runtimeState = runtime?.state.state;
+  const startRuntime = rt.start;
+  useEffect(() => {
+    if (!restartPending.current) return;
+    if (runtimeState === "stopped") {
+      restartPending.current = false;
+      startRuntime(false);
+    } else if (runtimeState === "failed" || runtimeState === "external") {
+      restartPending.current = false;
+    }
+  }, [runtimeState, startRuntime]);
+  const bigger = rt.view.status === "ready" ? biggerProfile(rt.view.settings.profiles, runtime?.state) : null;
+  const setProfile = rt.setProfile;
+  const stopRuntime = rt.stop;
+  const switchProfile = useMemo(
+    () =>
+      bigger === null
+        ? null
+        : {
+            label: `Переключить на профиль «${bigger.name}»`,
+            run: () => {
+              setProfile(bigger.id);
+              restartPending.current = true;
+              stopRuntime();
+            },
+          },
+    [bigger, setProfile, stopRuntime],
+  );
+  const modes = context.info?.reasoning?.modes ?? [];
+  const canFast = modes.includes("fast");
 
   const openLink = useCallback((url: string) => {
     setLinkUrl(url);
@@ -195,13 +317,27 @@ export function ChatPage({
       onSelectVersion: selectVersion,
       // A new version uses the mode chosen now (plan, section 6.2).
       onRegenerate: (assistantMessageId) => {
-        void generationStore.start({ kind: "regenerate", assistantMessageId }, mode);
+        submit({ kind: "regenerate", assistantMessageId }, mode);
       },
       onEdit: (userMessageId, text) => {
-        void generationStore.start({ kind: "edit", userMessageId, text }, mode);
+        submit({ kind: "edit", userMessageId, text }, mode);
+      },
+      contextFull: {
+        onNewChat: () => {
+          startNewChat(null);
+        },
+        onRetryFast: canFast
+          ? (assistantMessageId) => {
+              changeMode("fast");
+              submit({ kind: "regenerate", assistantMessageId }, "fast");
+            }
+          : null,
+        switchProfile,
       },
     }),
-    [openLink, selectVersion, mode],
+    // changeMode is recreated each render; it only depends on what is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openLink, selectVersion, mode, submit, startNewChat, canFast, switchProfile, conversationId, draftKey],
   );
 
   const title = ready?.conversation.title ?? "Новый чат";
@@ -281,8 +417,36 @@ export function ChatPage({
         />
       )}
 
-      {generation.startError && (
-        <ErrorLine error={generation.startError} onDismiss={generationStore.clearStartError} />
+      {consent && generation.startError?.code === "REASONING_LIMIT_UNSUPPORTED" ? (
+        <UnlimitedConsent
+          message={generation.startError.message}
+          onSendUnlimited={() => {
+            submit(consent, mode, true);
+          }}
+          onSendFast={() => {
+            changeMode("fast");
+            submit(consent, "fast");
+          }}
+          onNewChat={() => {
+            startNewChat(consent.kind === "send" ? consent.text : null);
+          }}
+          onCancel={() => {
+            setRefused(null);
+            generationStore.clearStartError();
+          }}
+        />
+      ) : (
+        generation.startError && (
+          <ErrorLine error={generation.startError} onDismiss={generationStore.clearStartError} />
+        )
+      )}
+      {modeError && (
+        <ErrorLine
+          error={modeError}
+          onDismiss={() => {
+            setModeError(null);
+          }}
+        />
       )}
       {ready?.actionError && <ErrorLine error={ready.actionError} onDismiss={conv.clearActionError} />}
       {disabledReason && !runtimeReady && (
@@ -302,6 +466,7 @@ export function ChatPage({
         context={context}
         mode={mode}
         onModeChange={changeMode}
+        consentShown={consent !== null && generation.startError?.code === "REASONING_LIMIT_UNSUPPORTED"}
       />
 
       <LinkDialog

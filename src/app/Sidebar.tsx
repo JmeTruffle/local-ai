@@ -109,7 +109,15 @@ function ResourcesStatus({
       ) : (
         trigger
       )}
-      <PopoverContent side="right" align="end" className="w-96 max-w-[calc(100vw-1rem)]">
+      <PopoverContent
+        side="right"
+        align="end"
+        className="w-96 max-w-[calc(100vw-1rem)]"
+        // Focus stays on the trigger: focusing the first hint would open its tooltip at once.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+        }}
+      >
         <ResourcesPanel snapshot={snapshot} />
       </PopoverContent>
     </Popover>

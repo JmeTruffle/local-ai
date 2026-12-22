@@ -78,7 +78,7 @@ function route(overrides: Partial<Record<string, Handler>> = {}) {
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
     chat_list: () => Promise.resolve({ items: [], nextCursor: null }),
     chat_active: () => Promise.resolve(null),
-    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0, reasoningModes: [] }),
+    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0, reasoning: { modes: [], budget: true } }),
     set_last_conversation: (args) =>
       Promise.resolve({
         sidebarCollapsed: false,
@@ -168,6 +168,84 @@ describe("App", () => {
         channel?.onmessage(contract.chatFinished);
       });
       expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
+    });
+
+    it("asks before reasoning without a working limit and resends only on consent", async () => {
+      const { type: _started, ...startedResult } = contract.chatStarted;
+      let attempt = 0;
+      let channel: ChannelArgs["onEvent"] | null = null;
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: (args) => {
+          attempt += 1;
+          if (attempt === 1) {
+            return rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения");
+          }
+          channel = (args as ChannelArgs).onEvent;
+          return Promise.resolve(startedResult);
+        },
+        chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      await user.type(box, "вопрос{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      // Refused before anything was stored: the text is back in the field.
+      expect((box as HTMLTextAreaElement).value).toBe("вопрос");
+      expect(calls("chat_send")[0]?.[1]).toMatchObject({
+        reasoningMode: "normal",
+        allowUnlimitedReasoning: false,
+      });
+      await user.click(screen.getByRole("button", { name: "Отправить без лимита" }));
+      await waitFor(() => {
+        expect(calls("chat_send")).toHaveLength(2);
+      });
+      expect(calls("chat_send")[1]?.[1]).toMatchObject({
+        text: "вопрос",
+        reasoningMode: "normal",
+        allowUnlimitedReasoning: true,
+      });
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      // The generation store is shared: end this request for the next tests.
+      act(() => {
+        channel?.onmessage(contract.chatStarted);
+        channel?.onmessage(contract.chatFinished);
+      });
+      expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
+    });
+
+    it("reverts the mode and explains when it cannot be saved", async () => {
+      route({
+        runtime_overview: readyOverview,
+        get_settings: () =>
+          Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3, defaultReasoningMode: "normal" }),
+        chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
+        chat_list: () => Promise.resolve(contract.chatConversationPage),
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: true },
+          }),
+        chat_set_reasoning_mode: () => rejectWith("STORAGE_FAILURE", "диск недоступен"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const switcher = await screen.findByRole("button", { name: /^Режим рассуждений: / });
+      const before = switcher.getAttribute("aria-label");
+      await user.click(switcher);
+      await user.click(await screen.findByRole("menuitem", { name: /Глубокий/ }));
+      expect(await screen.findByText("Не удалось сохранить режим рассуждения: диск недоступен")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^Режим рассуждений: / }).getAttribute("aria-label")).toBe(
+        before,
+      );
     });
 
     it("restores the last open chat with its stored branch after restart", async () => {

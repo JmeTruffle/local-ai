@@ -199,6 +199,9 @@ pub struct Endpoint {
     pub profile_id: Option<String>,
     /// Context size reported by `/props` at readiness (managed server only).
     pub ctx_size: Option<u64>,
+    /// Commit of the managed build from its `--version` (`None` for an
+    /// external server: its build is not ours to vouch for).
+    pub build_commit: Option<String>,
 }
 
 /// Cloneable handle to the supervisor actor.
@@ -340,11 +343,13 @@ enum Phase {
         profile_id: String,
         port: u16,
         api_key: Arc<ApiKey>,
+        build_commit: Option<String>,
     },
     Ready {
         profile_id: String,
         port: u16,
         checks: SecurityChecks,
+        build_commit: Option<String>,
         /// Kept for chat requests (stage 3); dropped (and zeroized) when the
         /// phase ends. Never serialized.
         api_key: Arc<ApiKey>,
@@ -490,12 +495,14 @@ impl Actor {
                 port,
                 checks,
                 api_key,
+                build_commit,
             } => Some(Endpoint {
                 generation: self.generation,
                 port: *port,
                 api_key: Some(Arc::clone(api_key)),
                 profile_id: Some(profile_id.clone()),
                 ctx_size: checks.ctx_size,
+                build_commit: build_commit.clone(),
             }),
             Phase::External { port, .. } => Some(Endpoint {
                 generation: self.generation,
@@ -503,6 +510,7 @@ impl Actor {
                 api_key: None,
                 profile_id: None,
                 ctx_size: None,
+                build_commit: None,
             }),
             _ => None,
         }
@@ -685,6 +693,7 @@ impl Actor {
                     profile_id,
                     port,
                     api_key,
+                    build_commit,
                 } = &self.phase
                 else {
                     return;
@@ -695,6 +704,7 @@ impl Actor {
                         port: *port,
                         checks,
                         api_key: Arc::clone(api_key),
+                        build_commit: build_commit.clone(),
                     },
                     Err(failure) => {
                         if let Some(owned) = &self.owned {
@@ -813,6 +823,7 @@ impl Actor {
             profile_id,
             port,
             api_key: Arc::clone(&prepared.api_key),
+            build_commit: prepared.build_commit.clone(),
         };
         let events = self.events.clone();
         let http = self.http.clone();
@@ -878,6 +889,7 @@ struct Prepared {
     spec: LaunchSpec,
     api_key: Arc<ApiKey>,
     logs_dir: Option<PathBuf>,
+    build_commit: Option<String>,
 }
 
 struct PrepareOutcome {
@@ -1026,6 +1038,7 @@ async fn prepare(
             spec,
             api_key: Arc::new(api_key),
             logs_dir: request.logs_dir,
+            build_commit: caps.build.commit.clone(),
         })),
     }
 }

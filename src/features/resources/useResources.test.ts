@@ -9,7 +9,7 @@ import { parseResourcesSnapshot, RESOURCES_EVENT } from "@/shared/ipc/resources"
 import { deferred } from "@/test/deferred";
 
 import { statusLines } from "./format";
-import { useResources } from "./useResources";
+import { PANEL_REFRESH_MS, useFreshResources, useResources } from "./useResources";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -61,6 +61,70 @@ describe("useResources", () => {
     unmount();
     // StrictMode mounts twice; every subscription is released.
     expect(unlistened).toBe(listenMock.mock.calls.length);
+  });
+
+  it("reads the stored sample only once the subscription is in place", async () => {
+    const subscribed = deferred<() => void>();
+    listenMock.mockImplementation((_event, handler) => {
+      handlers.push(handler as Handler);
+      return subscribed.promise;
+    });
+    invokeMock.mockImplementation(() => Promise.resolve(sample(100)));
+    const { result, unmount } = renderHook(() => useResources());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // A read now could return a sample older than an event sent before the
+    // listener exists, and that event would be lost.
+    expect(invokeMock).not.toHaveBeenCalled();
+    await act(async () => {
+      subscribed.resolve(() => undefined);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("resources_snapshot");
+    expect(result.current?.takenAtMs).toBe(100);
+    unmount();
+  });
+
+  it("still shows the stored sample when the subscription fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    listenMock.mockImplementation(() => Promise.reject(new Error("no events")));
+    invokeMock.mockImplementation(() => Promise.resolve(sample(100)));
+    const { result } = renderHook(() => useResources());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current?.takenAtMs).toBe(100);
+  });
+
+  it("re-reads the stored sample while the panel is open, and stops when closed", async () => {
+    vi.useFakeTimers();
+    try {
+      let taken = 300;
+      invokeMock.mockImplementation(() => Promise.resolve(sample(taken)));
+      const { result, unmount } = renderHook(() => useFreshResources(parseResourcesSnapshot(sample(200))), {
+        wrapper: StrictMode,
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current?.takenAtMs).toBe(300);
+      taken = 400;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PANEL_REFRESH_MS);
+      });
+      expect(result.current?.takenAtMs).toBe(400);
+      const reads = invokeMock.mock.calls.length;
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PANEL_REFRESH_MS * 3);
+      });
+      expect(invokeMock.mock.calls.length).toBe(reads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("warns on low free RAM or VRAM only from real numbers", () => {

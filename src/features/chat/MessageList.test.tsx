@@ -23,6 +23,7 @@ const actions: MessageActions = {
   onSelectVersion: vi.fn(),
   onRegenerate: vi.fn(),
   onEdit: vi.fn(),
+  contextFull: { onNewChat: vi.fn(), onRetryFast: null, switchProfile: null },
 };
 
 function list(streamingText: string) {

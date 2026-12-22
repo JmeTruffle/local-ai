@@ -792,8 +792,45 @@ pub fn finish(conn: &Connection, id: MessageId, outcome: &Outcome) -> StoreResul
 /// History sent to the model for a reply: the branch from the root to the
 /// reply's user message, filtered by [`in_context`].
 pub fn history_for(conn: &Connection, assistant_id: MessageId) -> StoreResult<Vec<(Role, String)>> {
+    let parent = message(conn, assistant_id)?.parent_id;
+    chain_to(conn, parent)
+}
+
+/// The history an exchange would send, before anything is stored: lets the
+/// request be sized (reasoning budget, Р6) and refused without leaving a
+/// message behind. Mirrors `begin_exchange` + `history_for`.
+pub fn planned_history(conn: &Connection, exchange: &Exchange) -> StoreResult<Vec<(Role, String)>> {
+    match exchange {
+        Exchange::Send {
+            conversation_id,
+            text,
+        } => {
+            let mut history = match conversation_id {
+                Some(id) => active_history(conn, *id)?,
+                None => Vec::new(),
+            };
+            history.push((Role::User, text.clone()));
+            Ok(history)
+        }
+        Exchange::Edit {
+            user_message_id,
+            text,
+        } => {
+            let parent = message(conn, *user_message_id)?.parent_id;
+            let mut history = chain_to(conn, parent)?;
+            history.push((Role::User, text.clone()));
+            Ok(history)
+        }
+        Exchange::Regenerate {
+            assistant_message_id,
+        } => history_for(conn, *assistant_message_id),
+    }
+}
+
+/// Messages in context from the root down to `last` (inclusive).
+fn chain_to(conn: &Connection, last: Option<MessageId>) -> StoreResult<Vec<(Role, String)>> {
     let mut chain = Vec::new();
-    let mut current = message(conn, assistant_id)?.parent_id;
+    let mut current = last;
     while let Some(id) = current {
         if chain.len() as i64 >= MAX_DEPTH {
             return Err(StoreError::Conflict("branch too deep"));

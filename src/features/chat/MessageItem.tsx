@@ -5,9 +5,9 @@ import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 import type { Message } from "@/shared/ipc/chat";
 import { cn } from "@/shared/lib/cn";
 import { Button } from "@/shared/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 
-import { formatSeconds, replyDetails, replyMeta, replyNotice } from "./format";
+import { contextFilled, formatSeconds, replyDetails, replyMeta, replyNotice } from "./format";
 import { CopyButton } from "./CopyButton";
 import type { OpenLink } from "./Markdown";
 import { REASONING_MODE_INFO } from "./reasoningModes";
@@ -17,6 +17,14 @@ export type MessageActions = {
   onSelectVersion: (messageId: number) => void;
   onRegenerate: (assistantMessageId: number) => void;
   onEdit: (userMessageId: number, text: string) => void;
+  /** What a reply that filled the context offers (Р7). */
+  contextFull: {
+    onNewChat: () => void;
+    /** `null` when the server has no modes. */
+    onRetryFast: ((assistantMessageId: number) => void) | null;
+    /** `null` when no profile has a larger context. */
+    switchProfile: { label: string; run: () => void } | null;
+  };
 };
 
 /**
@@ -175,25 +183,67 @@ function ReplyDetails({ message }: { message: Message }) {
     message.reasoningMode ? REASONING_MODE_INFO[message.reasoningMode].label : null,
   );
   if (lines.length === 0) return null;
+  // A panel in the theme's own colours (not the inverted tooltip), opened by
+  // click or keyboard; the text can be selected and copied.
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         <button
           type="button"
           aria-label="Подробности ответа"
-          className="flex size-7 items-center justify-center rounded-md outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          title="Подробности ответа"
+          className="flex size-7 items-center justify-center rounded-md outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
         >
           <Info {...ICON} />
         </button>
-      </TooltipTrigger>
-      <TooltipContent>
-        <ul className="grid gap-0.5 tabular-nums">
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto max-w-80 px-3 py-2">
+        <ul
+          aria-label="Подробности ответа"
+          className="grid gap-0.5 text-caption text-foreground tabular-nums select-text"
+        >
           {lines.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function ContextFullActions({
+  message,
+  locked,
+  actions,
+}: {
+  message: Message;
+  locked: boolean;
+  actions: MessageActions["contextFull"];
+}) {
+  const { onRetryFast, switchProfile } = actions;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" onClick={actions.onNewChat}>
+        Новый чат
+      </Button>
+      {onRetryFast && message.reasoningMode !== "fast" && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked}
+          onClick={() => {
+            onRetryFast(message.id);
+          }}
+        >
+          Повторить в режиме «Быстрый»
+        </Button>
+      )}
+      {switchProfile && (
+        <Button size="sm" variant="outline" disabled={locked} onClick={switchProfile.run}>
+          {switchProfile.label}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -278,6 +328,9 @@ function MessageItemImpl({
         </p>
       )}
       {notice && <p className="text-caption text-muted-foreground">{notice}</p>}
+      {!streaming && contextFilled(message) && (
+        <ContextFullActions message={message} locked={locked} actions={actions.contextFull} />
+      )}
       {!streaming && (
         <div className="flex flex-wrap items-center gap-0.5 text-meta text-muted-foreground">
           <Versions message={message} onSelect={actions.onSelectVersion} disabled={locked} />

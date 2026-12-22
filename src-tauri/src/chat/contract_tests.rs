@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::reasoning::ReasoningMode;
-use super::service::{ActiveGeneration, ChatEvent, ContextInfo, Opened};
+use super::service::{ActiveGeneration, ChatEvent, ContextInfo, Opened, ReasoningSupport};
 use super::store::{
     Begun, BranchPage, ConversationPage, ConversationSummary, ListCursor, MessageView, Role,
     SearchHit, Status, Usage,
@@ -213,11 +213,14 @@ fn generation_events_match_contract() {
     let context = ContextInfo {
         limit: Some(8192),
         prompt: Some(87),
-        reasoning_modes: vec![
-            ReasoningMode::Fast,
-            ReasoningMode::Normal,
-            ReasoningMode::Deep,
-        ],
+        reasoning: Some(ReasoningSupport {
+            modes: vec![
+                ReasoningMode::Fast,
+                ReasoningMode::Normal,
+                ReasoningMode::Deep,
+            ],
+            budget: true,
+        }),
     };
     assert_eq!(to_value(context), fixture("chatContext"));
 }

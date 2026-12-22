@@ -34,7 +34,7 @@ describe("useContextInfo", () => {
       Promise.resolve({
         limit: 100,
         prompt: (args as { draft: string }).draft.length + 10,
-        reasoningModes: [],
+        reasoning: { modes: [], budget: true },
       }),
     );
     const { result, rerender } = setup({ conversationId: 1, draft: "ab", key: "leaf:5" });
@@ -42,7 +42,10 @@ describe("useContextInfo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CONTEXT_DEBOUNCE_MS);
     });
-    expect(result.current).toEqual({ info: { limit: 100, prompt: 12, reasoningModes: [] }, current: true });
+    expect(result.current).toEqual({
+      info: { limit: 100, prompt: 12, reasoning: { modes: [], budget: true } },
+      current: true,
+    });
     expect(invokeMock).toHaveBeenLastCalledWith("chat_context", {
       conversationId: 1,
       draft: "ab",
@@ -61,14 +64,19 @@ describe("useContextInfo", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(CONTEXT_DEBOUNCE_MS);
       });
-      expect(result.current).toEqual({ info: { limit: 100, prompt: 13, reasoningModes: [] }, current: true });
+      expect(result.current).toEqual({
+        info: { limit: 100, prompt: 13, reasoning: { modes: [], budget: true } },
+        current: true,
+      });
     }
   });
 
   it("drops a late answer for a text that has changed since", async () => {
     const slow = deferred<unknown>();
     invokeMock.mockImplementationOnce(() => slow.promise);
-    invokeMock.mockImplementation(() => Promise.resolve({ limit: 100, prompt: 50, reasoningModes: [] }));
+    invokeMock.mockImplementation(() =>
+      Promise.resolve({ limit: 100, prompt: 50, reasoning: { modes: [], budget: true } }),
+    );
     const { result, rerender } = setup({ conversationId: 1, draft: "old", key: "k" });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CONTEXT_DEBOUNCE_MS);
@@ -77,11 +85,17 @@ describe("useContextInfo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CONTEXT_DEBOUNCE_MS);
     });
-    expect(result.current).toEqual({ info: { limit: 100, prompt: 50, reasoningModes: [] }, current: true });
+    expect(result.current).toEqual({
+      info: { limit: 100, prompt: 50, reasoning: { modes: [], budget: true } },
+      current: true,
+    });
     await act(async () => {
-      slow.resolve({ limit: 100, prompt: 99, reasoningModes: [] });
+      slow.resolve({ limit: 100, prompt: 99, reasoning: { modes: [], budget: true } });
       await Promise.resolve();
     });
-    expect(result.current).toEqual({ info: { limit: 100, prompt: 50, reasoningModes: [] }, current: true });
+    expect(result.current).toEqual({
+      info: { limit: 100, prompt: 50, reasoning: { modes: [], budget: true } },
+      current: true,
+    });
   });
 });

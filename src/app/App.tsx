@@ -127,6 +127,9 @@ export function App() {
                 onOpenModels={() => {
                   setPage("models");
                 }}
+                onNewChat={() => {
+                  openConversation(null);
+                }}
                 rt={guardedRt}
                 history={history}
                 defaultMode={ready?.defaultReasoningMode ?? "normal"}

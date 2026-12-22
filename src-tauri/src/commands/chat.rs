@@ -8,7 +8,8 @@ use tauri::ipc::Channel;
 
 use crate::chat::reasoning::ReasoningMode;
 use crate::chat::service::{
-    ActiveGeneration, ChatEvent, ChatService, ContextInfo, EventSink, Opened, Started,
+    ActiveGeneration, ChatEvent, ChatService, ContextInfo, EventSink, Opened, ReasoningChoice,
+    Started,
 };
 use crate::chat::store::{
     BranchPage, ConversationId, ConversationPage, ConversationSummary, Exchange, ListCursor,
@@ -139,6 +140,7 @@ pub async fn chat_send(
     conversation_id: Option<ConversationId>,
     text: String,
     reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     let conversation_id = conversation_id.map(positive_id).transpose()?;
@@ -148,7 +150,10 @@ pub async fn chat_send(
                 conversation_id,
                 text,
             },
-            reasoning_mode,
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
+            },
             Arc::new(on_event),
         )
         .await
@@ -160,6 +165,7 @@ pub async fn chat_edit(
     user_message_id: MessageId,
     text: String,
     reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     chat.get()?
@@ -168,7 +174,10 @@ pub async fn chat_edit(
                 user_message_id: positive_id(user_message_id)?,
                 text,
             },
-            reasoning_mode,
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
+            },
             Arc::new(on_event),
         )
         .await
@@ -179,6 +188,7 @@ pub async fn chat_regenerate(
     chat: State<'_, ChatState>,
     assistant_message_id: MessageId,
     reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     chat.get()?
@@ -186,7 +196,10 @@ pub async fn chat_regenerate(
             Exchange::Regenerate {
                 assistant_message_id: positive_id(assistant_message_id)?,
             },
-            reasoning_mode,
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
+            },
             Arc::new(on_event),
         )
         .await
