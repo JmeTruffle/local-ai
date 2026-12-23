@@ -18,7 +18,7 @@ function setup() {
   let result: Deferred<IpcResult<Started>> = deferred();
   let activeHandler: ((event: { payload: unknown }) => void) | null = null;
   const deps = {
-    startGeneration: vi.fn((_request: unknown, handler: (event: ChatEvent) => void) => {
+    startGeneration: vi.fn((_request: unknown, _mode: unknown, handler: (event: ChatEvent) => void) => {
       onEvent = handler;
       result = deferred();
       return result.promise;
@@ -58,7 +58,7 @@ describe("generation store", () => {
     const t = setup();
     const done = vi.fn();
     t.store.onFinished(done);
-    const pending = t.store.start(send);
+    const pending = t.store.start(send, "normal");
     t.event(started);
     t.event({ type: "delta", requestId: 4, seq: 1, content: "Через ", reasoning: "думаю" });
     t.event({ type: "delta", requestId: 4, seq: 2, content: "FTS5", reasoning: null });
@@ -77,14 +77,14 @@ describe("generation store", () => {
 
   it("refuses a second request while one runs", async () => {
     const t = setup();
-    void t.store.start(send);
-    await expect(t.store.start(send)).resolves.toBeNull();
+    void t.store.start(send, "normal");
+    await expect(t.store.start(send, "normal")).resolves.toBeNull();
     expect(t.deps.startGeneration).toHaveBeenCalledTimes(1);
   });
 
   it("cancels a request stopped before its id was known, exactly once", async () => {
     const t = setup();
-    const pending = t.store.start(send);
+    const pending = t.store.start(send, "normal");
     t.store.cancel();
     expect(t.deps.chatCancel).not.toHaveBeenCalled();
     t.event(started);
@@ -96,7 +96,7 @@ describe("generation store", () => {
 
   it("shows why a request could not start and frees the slot", async () => {
     const t = setup();
-    const pending = t.store.start(send);
+    const pending = t.store.start(send, "normal");
     t.resolve({ ok: false, error: { code: "RUNTIME_NOT_READY", message: "Модель не запущена" } });
     await expect(pending).resolves.toBeNull();
     expect(t.store.getState()).toMatchObject({ live: null, startError: { code: "RUNTIME_NOT_READY" } });
@@ -107,13 +107,13 @@ describe("generation store", () => {
 
   it("ignores late events of an older request", async () => {
     const t = setup();
-    const first = t.store.start(send);
-    const staleHandler = t.deps.startGeneration.mock.calls[0]?.[1];
+    const first = t.store.start(send, "normal");
+    const staleHandler = t.deps.startGeneration.mock.calls[0]?.[2];
     t.event(started);
     t.event(finished);
     t.resolve({ ok: true, value: startedResult });
     await first;
-    void t.store.start(send);
+    void t.store.start(send, "normal");
     staleHandler?.({ type: "delta", requestId: 4, seq: 3, content: "старое", reasoning: null });
     staleHandler?.(finished);
     vi.advanceTimersByTime(100);

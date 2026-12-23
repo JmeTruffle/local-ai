@@ -5,7 +5,15 @@
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-import { type IpcError, type IpcResult, parseSettings, type Settings, toIpcError } from "./dto";
+import {
+  type IpcError,
+  type IpcResult,
+  isReasoningMode,
+  parseSettings,
+  type ReasoningMode,
+  type Settings,
+  toIpcError,
+} from "./dto";
 
 export type Role = "user" | "assistant";
 export const MESSAGE_STATUSES = ["complete", "streaming", "cancelled", "error", "interrupted"] as const;
@@ -15,6 +23,8 @@ export type ConversationSummary = {
   id: number;
   title: string;
   titleIsAuto: boolean;
+  /** Chosen in this chat; `null`: the default from settings. */
+  reasoningMode: ReasoningMode | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -36,6 +46,20 @@ export type Message = {
   ctxSize: number | null;
   decodeTps: number | null;
   reasoningMs: number | null;
+  /** From sending to the first delta (reasoning or answer). */
+  ttftMs: number | null;
+  /** From sending to the first answer delta. */
+  answerMs: number | null;
+  promptTps: number | null;
+  promptMs: number | null;
+  /** Prompt tokens processed for this reply (the rest came from the server's cache). */
+  promptN: number | null;
+  draftN: number | null;
+  draftAccepted: number | null;
+  /** Mode the reply was generated with; `null` if none was sent. */
+  reasoningMode: ReasoningMode | null;
+  /** Reasoning limit sent with the request, tokens. */
+  reasoningBudget: number | null;
   createdAt: string;
   /** 1-based position among the versions of this message. */
   version: number;
@@ -74,7 +98,19 @@ export type ActiveGeneration = {
  * `prompt`: exact tokens of the request that sending now would make (the
  * branch as sent to the model plus the draft), counted by the server.
  */
-export type ContextInfo = { limit: number | null; prompt: number | null };
+export type ContextInfo = {
+  limit: number | null;
+  prompt: number | null;
+  /** `null` while unknown: no server, or the check failed (it is repeated). */
+  reasoning: ReasoningSupport | null;
+};
+
+export type ReasoningSupport = {
+  /** Modes the server's template accepts; empty: no switcher. */
+  modes: ReasoningMode[];
+  /** The reasoning limit works (checked build of our own server). */
+  budget: boolean;
+};
 
 export type ChatEvent =
   | ({ type: "started"; requestId: number } & Begun)
@@ -111,6 +147,7 @@ export function parseConversation(v: unknown): ConversationSummary | null {
     !isId(v.id) ||
     !isString(v.title) ||
     !isBool(v.titleIsAuto) ||
+    !nullable(v.reasoningMode, isReasoningMode) ||
     !isString(v.createdAt) ||
     !isString(v.updatedAt)
   )
@@ -119,6 +156,7 @@ export function parseConversation(v: unknown): ConversationSummary | null {
     id: v.id,
     title: v.title,
     titleIsAuto: v.titleIsAuto,
+    reasoningMode: v.reasoningMode,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
@@ -153,6 +191,15 @@ export function parseMessage(v: unknown): Message | null {
     !nullable(v.ctxSize, isCount) ||
     !nullable(v.decodeTps, isFiniteNumber) ||
     !nullable(v.reasoningMs, isCount) ||
+    !nullable(v.ttftMs, isCount) ||
+    !nullable(v.answerMs, isCount) ||
+    !nullable(v.promptTps, isFiniteNumber) ||
+    !nullable(v.promptMs, isCount) ||
+    !nullable(v.promptN, isCount) ||
+    !nullable(v.draftN, isCount) ||
+    !nullable(v.draftAccepted, isCount) ||
+    !nullable(v.reasoningMode, isReasoningMode) ||
+    !nullable(v.reasoningBudget, isCount) ||
     !isString(v.createdAt) ||
     !isId(v.version) ||
     !isId(v.versionCount) ||
@@ -176,6 +223,15 @@ export function parseMessage(v: unknown): Message | null {
     ctxSize: v.ctxSize,
     decodeTps: v.decodeTps,
     reasoningMs: v.reasoningMs,
+    ttftMs: v.ttftMs,
+    answerMs: v.answerMs,
+    promptTps: v.promptTps,
+    promptMs: v.promptMs,
+    promptN: v.promptN,
+    draftN: v.draftN,
+    draftAccepted: v.draftAccepted,
+    reasoningMode: v.reasoningMode,
+    reasoningBudget: v.reasoningBudget,
     createdAt: v.createdAt,
     version: v.version,
     versionCount: v.versionCount,
@@ -293,7 +349,11 @@ export function parseActive(v: unknown): ActiveGeneration | null | undefined {
 
 export function parseContextInfo(v: unknown): ContextInfo | null {
   if (!isRecord(v) || !nullable(v.limit, isCount) || !nullable(v.prompt, isCount)) return null;
-  return { limit: v.limit, prompt: v.prompt };
+  if (v.reasoning === null) return { limit: v.limit, prompt: v.prompt, reasoning: null };
+  if (!isRecord(v.reasoning) || typeof v.reasoning.budget !== "boolean") return null;
+  const modes = parseList(v.reasoning.modes, (m) => (isReasoningMode(m) ? m : null));
+  if (modes === null) return null;
+  return { limit: v.limit, prompt: v.prompt, reasoning: { modes, budget: v.reasoning.budget } };
 }
 
 const parseUnit = (v: unknown): true | null => (v === null ? true : null);
@@ -330,8 +390,12 @@ export const chatSelectVersion = (messageId: number) =>
   call("chat_select_version", parseOpened, { messageId });
 export const chatCancel = (requestId: number) => call("chat_cancel", parseUnit, { requestId });
 export const chatActive = () => call<ActiveGeneration | null>("chat_active", parseActive);
-export const chatContext = (conversationId: number | null, draft: string) =>
-  call("chat_context", parseContextInfo, { conversationId, draft });
+export const chatContext = (conversationId: number | null, draft: string, reasoningMode: ReasoningMode) =>
+  call("chat_context", parseContextInfo, { conversationId, draft, reasoningMode });
+export const chatSetReasoningMode = (conversationId: number, reasoningMode: ReasoningMode) =>
+  call("chat_set_reasoning_mode", parseConversation, { conversationId, reasoningMode });
+export const setDefaultReasoningMode = (reasoningMode: ReasoningMode): Promise<IpcResult<Settings>> =>
+  call("settings_set_default_reasoning_mode", parseSettings, { reasoningMode });
 export const openExternalUrl = (url: string) => call("open_external_url", parseUnit, { url });
 export const setLastConversation = (conversationId: number | null): Promise<IpcResult<Settings>> =>
   call("set_last_conversation", parseSettings, { conversationId });
@@ -347,8 +411,15 @@ export type GenerationRequest =
  * events of an older request can never be mistaken for this one; they may come
  * before the command's own result.
  */
+export type ReasoningChoice = {
+  mode: ReasoningMode;
+  /** The user agreed to reason without a working limit on short room (Р6). */
+  allowUnlimited: boolean;
+};
+
 export function startGeneration(
   request: GenerationRequest,
+  { mode: reasoningMode, allowUnlimited: allowUnlimitedReasoning }: ReasoningChoice,
   onEvent: (event: ChatEvent) => void,
 ): Promise<IpcResult<Started>> {
   const channel = new Channel<unknown>();
@@ -361,17 +432,23 @@ export function startGeneration(
       return call("chat_send", parseStarted, {
         conversationId: request.conversationId,
         text: request.text,
+        reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
     case "edit":
       return call("chat_edit", parseStarted, {
         userMessageId: request.userMessageId,
         text: request.text,
+        reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
     case "regenerate":
       return call("chat_regenerate", parseStarted, {
         assistantMessageId: request.assistantMessageId,
+        reasoningMode,
+        allowUnlimitedReasoning,
         onEvent: channel,
       });
   }

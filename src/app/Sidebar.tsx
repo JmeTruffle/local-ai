@@ -1,8 +1,13 @@
-import { Boxes, PanelLeft, Settings } from "lucide-react";
+import { Boxes, Gauge, PanelLeft, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 
+import type { ResourcesSnapshot } from "@/shared/ipc/resources";
 import { cn } from "@/shared/lib/cn";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
+
+import { statusLines } from "@/features/resources/format";
+import { ResourcesPanel } from "@/features/resources/ResourcesPanel";
 
 import { modelName, stateLine, stateTone } from "@/features/runtime/format";
 import { StatusDot } from "@/features/runtime/StatusDot";
@@ -53,7 +58,73 @@ function NavButton({ icon, label, note, active = false, collapsed, onClick, chil
 
 const ICON = { className: "size-4 shrink-0", strokeWidth: 1.75, "aria-hidden": true } as const;
 
-/** Compact runtime state; RAM/VRAM join it in stage 4 when real metrics exist. */
+/**
+ * RAM and VRAM of the whole system (stage 4); a click opens «Ресурсы». Colour
+ * only on a problem, always with the text. Nothing is shown before a sample.
+ */
+function ResourcesStatus({
+  snapshot,
+  collapsed,
+}: {
+  snapshot: ResourcesSnapshot | null;
+  collapsed: boolean;
+}) {
+  const lines = statusLines(snapshot);
+  if (lines.length === 0) return null;
+  const summary = lines.map((l) => `${l.label} ${l.value}${l.low ? " (мало свободной)" : ""}`).join(", ");
+  const low = lines.some((l) => l.low);
+  const trigger = (
+    <PopoverTrigger asChild>
+      <button
+        type="button"
+        aria-label={`Ресурсы: ${summary}`}
+        className={cn(
+          "flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left outline-none hover:bg-muted",
+          collapsed && "justify-center px-0",
+        )}
+      >
+        <Gauge {...ICON} className={cn(ICON.className, low ? "text-warning" : "text-muted-foreground")} />
+        {!collapsed && (
+          <span className="grid min-w-0 text-meta tabular-nums">
+            {lines.map((l) => (
+              <span
+                key={l.label}
+                className={cn("truncate", l.low ? "text-warning" : "text-muted-foreground")}
+              >
+                {l.label} {l.value}
+              </span>
+            ))}
+          </span>
+        )}
+      </button>
+    </PopoverTrigger>
+  );
+  return (
+    <Popover>
+      {collapsed ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <TooltipContent side="right">{summary}</TooltipContent>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
+      <PopoverContent
+        side="right"
+        align="end"
+        className="w-96 max-w-[calc(100vw-1rem)]"
+        // Focus stays on the trigger: focusing the first hint would open its tooltip at once.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+        }}
+      >
+        <ResourcesPanel snapshot={snapshot} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Compact runtime state of the model. */
 function RuntimeStatus({
   rt,
   elapsed,
@@ -110,7 +181,9 @@ export function Sidebar({
   elapsed,
   updateAvailable,
   history,
+  resources,
 }: {
+  resources: ResourcesSnapshot | null;
   /** Chat navigation and history (stage 3), between the header and the bottom block. */
   history: ReactNode;
   page: Page;
@@ -157,6 +230,7 @@ export function Sidebar({
             onNavigate("models");
           }}
         />
+        <ResourcesStatus snapshot={resources} collapsed={collapsed} />
         <NavButton
           icon={<Boxes {...ICON} />}
           label="Модели"

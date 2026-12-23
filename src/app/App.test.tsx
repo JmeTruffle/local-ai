@@ -62,7 +62,8 @@ function overview(state: RuntimeSnapshot["state"]) {
 /** Commands the shell calls on start, with a stopped model and no update. */
 function route(overrides: Partial<Record<string, Handler>> = {}) {
   const handlers: Record<string, Handler> = {
-    get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: null }),
+    get_settings: () =>
+      Promise.resolve({ sidebarCollapsed: false, lastConversationId: null, defaultReasoningMode: "normal" }),
     runtime_overview: () => Promise.resolve(overview({ state: "stopped" })),
     updater_status: () => Promise.resolve(idleUpdate),
     get_app_info: () => Promise.resolve(contract.appInfoReady),
@@ -71,16 +72,18 @@ function route(overrides: Partial<Record<string, Handler>> = {}) {
       Promise.resolve({
         sidebarCollapsed: (args as { collapsed: boolean }).collapsed,
         lastConversationId: null,
+        defaultReasoningMode: "normal",
       }),
     open_folder: () => Promise.resolve(null),
     runtime_log_tail: () => Promise.resolve(["llama-server: listening on 127.0.0.1:8080"]),
     chat_list: () => Promise.resolve({ items: [], nextCursor: null }),
     chat_active: () => Promise.resolve(null),
-    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0 }),
+    chat_context: () => Promise.resolve({ limit: 8192, prompt: 0, reasoning: { modes: [], budget: true } }),
     set_last_conversation: (args) =>
       Promise.resolve({
         sidebarCollapsed: false,
         lastConversationId: (args as { conversationId: number | null }).conversationId,
+        defaultReasoningMode: "normal",
       }),
     ...overrides,
   };
@@ -167,17 +170,161 @@ describe("App", () => {
       expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
     });
 
+    it("asks before reasoning without a working limit and resends only on consent", async () => {
+      const { type: _started, ...startedResult } = contract.chatStarted;
+      let attempt = 0;
+      let channel: ChannelArgs["onEvent"] | null = null;
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: (args) => {
+          attempt += 1;
+          if (attempt === 1) {
+            return rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения");
+          }
+          channel = (args as ChannelArgs).onEvent;
+          return Promise.resolve(startedResult);
+        },
+        chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      await user.type(box, "вопрос{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      // Refused before anything was stored: the text is back in the field.
+      expect((box as HTMLTextAreaElement).value).toBe("вопрос");
+      expect(calls("chat_send")[0]?.[1]).toMatchObject({
+        reasoningMode: "normal",
+        allowUnlimitedReasoning: false,
+      });
+      await user.click(screen.getByRole("button", { name: "Отправить без лимита" }));
+      await waitFor(() => {
+        expect(calls("chat_send")).toHaveLength(2);
+      });
+      expect(calls("chat_send")[1]?.[1]).toMatchObject({
+        text: "вопрос",
+        reasoningMode: "normal",
+        allowUnlimitedReasoning: true,
+      });
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      // The generation store is shared: end this request for the next tests.
+      act(() => {
+        channel?.onmessage(contract.chatStarted);
+        channel?.onmessage(contract.chatFinished);
+      });
+      expect(await screen.findByRole("button", { name: "Отправить" })).toBeTruthy();
+    });
+
+    it("drops a consent once the draft or the mode changes, and never sends the old text", async () => {
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: () =>
+          rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      await user.type(box, "старый текст{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      // Editing the draft: the consent was for the old text.
+      await user.type(box, " и ещё");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      await user.type(box, "{Enter}");
+      expect(calls("chat_send")).toHaveLength(2);
+      expect(calls("chat_send")[1]?.[1]).toMatchObject({
+        text: "старый текст и ещё",
+        allowUnlimitedReasoning: false,
+      });
+      // Changing the mode drops it too.
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: /^Режим рассуждений: / }));
+      await user.click(await screen.findByRole("menuitem", { name: /Глубокий/ }));
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      expect(calls("chat_send")).toHaveLength(2);
+      // Back to the mode it was refused with: the dropped consent stays dropped.
+      await user.click(await screen.findByRole("button", { name: /^Режим рассуждений: / }));
+      await user.click(await screen.findByRole("menuitem", { name: /Обычный/ }));
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+    });
+
+    it("does not bring a dropped consent back when the old text is typed again", async () => {
+      route({
+        runtime_overview: readyOverview,
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: false },
+          }),
+        chat_send: () =>
+          rejectWith("REASONING_LIMIT_UNSUPPORTED", "Сервер не поддерживает лимит рассуждения"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const box = await screen.findByRole("textbox", { name: "Сообщение" });
+      // Drafts are kept per chat while the app runs (module state).
+      await user.clear(box);
+      await user.type(box, "текст{Enter}");
+      expect(await screen.findByRole("button", { name: "Отправить без лимита" })).toBeTruthy();
+      await user.type(box, "!");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+      await user.type(box, "{Backspace}");
+      expect((box as HTMLTextAreaElement).value).toBe("текст");
+      expect(screen.queryByRole("button", { name: "Отправить без лимита" })).toBeNull();
+    });
+
+    it("reverts the mode and explains when it cannot be saved", async () => {
+      route({
+        runtime_overview: readyOverview,
+        get_settings: () =>
+          Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3, defaultReasoningMode: "normal" }),
+        chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
+        chat_list: () => Promise.resolve(contract.chatConversationPage),
+        chat_context: () =>
+          Promise.resolve({
+            limit: 8192,
+            prompt: 10,
+            reasoning: { modes: ["fast", "normal", "deep"], budget: true },
+          }),
+        chat_set_reasoning_mode: () => rejectWith("STORAGE_FAILURE", "диск недоступен"),
+      });
+      const user = userEvent.setup();
+      renderApp();
+      const switcher = await screen.findByRole("button", { name: /^Режим рассуждений: / });
+      const before = switcher.getAttribute("aria-label");
+      await user.click(switcher);
+      await user.click(await screen.findByRole("menuitem", { name: /Глубокий/ }));
+      expect(await screen.findByText("Не удалось сохранить режим рассуждения: диск недоступен")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^Режим рассуждений: / }).getAttribute("aria-label")).toBe(
+        before,
+      );
+    });
+
     it("restores the last open chat with its stored branch after restart", async () => {
       route({
         runtime_overview: readyOverview,
-        get_settings: () => Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3 }),
+        get_settings: () =>
+          Promise.resolve({ sidebarCollapsed: false, lastConversationId: 3, defaultReasoningMode: "normal" }),
         chat_open: () => Promise.resolve({ ...contract.chatOpened, focusMessageId: null }),
         chat_list: () => Promise.resolve(contract.chatConversationPage),
       });
       renderApp();
       expect(await screen.findByRole("heading", { name: "Как устроен поиск" })).toBeTruthy();
       expect(calls("chat_open")[0]?.[1]).toEqual({ conversationId: 3, focusMessageId: null });
-      expect(screen.getByText("FTS5")).toBeTruthy();
+      // Markdown arrives with its lazily loaded chunk; until then the raw text is shown.
+      expect(await screen.findByText("FTS5")).toBeTruthy();
       expect(screen.getByLabelText("Версия 2 из 2")).toBeTruthy();
     });
 
@@ -293,7 +440,14 @@ describe("App", () => {
 
     it("restores the stored collapsed state on start", async () => {
       installMatchMedia(false);
-      route({ get_settings: () => Promise.resolve({ sidebarCollapsed: true, lastConversationId: null }) });
+      route({
+        get_settings: () =>
+          Promise.resolve({
+            sidebarCollapsed: true,
+            lastConversationId: null,
+            defaultReasoningMode: "normal",
+          }),
+      });
       renderApp();
       expect(await screen.findByRole("button", { name: "Развернуть боковую панель (Ctrl+B)" })).toBeTruthy();
     });

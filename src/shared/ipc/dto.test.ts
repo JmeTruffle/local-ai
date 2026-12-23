@@ -13,7 +13,12 @@ describe("IPC contract (shared with Rust tests)", () => {
   });
 
   it("parses settings and backend errors", () => {
-    expect(parseSettings(contract.settings)).toEqual({ sidebarCollapsed: true, lastConversationId: 7 });
+    expect(parseSettings(contract.settings)).toEqual({
+      sidebarCollapsed: true,
+      lastConversationId: 7,
+      defaultReasoningMode: "deep",
+    });
+    expect(parseSettings({ ...contract.settings, defaultReasoningMode: "xhigh" })).toBeNull();
     // A v0.2.1 payload shape is not accepted: the theme is gone from the contract.
     expect(parseSettings({ theme: "dark" })).toBeNull();
     expect(toIpcError(contract.error)).toEqual(contract.error);

@@ -8,6 +8,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
+use super::client::Timings;
+use super::reasoning::ReasoningMode;
 use super::title;
 use crate::storage::StorageError;
 
@@ -121,8 +123,18 @@ pub struct ConversationSummary {
     pub id: ConversationId,
     pub title: String,
     pub title_is_auto: bool,
+    /// Chosen in this chat; `None` = the default from settings.
+    pub reasoning_mode: Option<ReasoningMode>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+fn mode_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<ReasoningMode>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|value| {
+            ReasoningMode::parse(&value).ok_or_else(|| invalid_text("reasoning_mode", &value))
+        })
+        .transpose()
 }
 
 fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
@@ -130,12 +142,13 @@ fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
         id: row.get(0)?,
         title: row.get(1)?,
         title_is_auto: row.get::<_, String>(2)? == "auto",
+        reasoning_mode: mode_column(row, 5)?,
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
     })
 }
 
-const SUMMARY_COLUMNS: &str = "id, title, title_source, created_at, updated_at";
+const SUMMARY_COLUMNS: &str = "id, title, title_source, created_at, updated_at, reasoning_mode";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,6 +175,20 @@ pub struct MessageView {
     pub ctx_size: Option<i64>,
     pub decode_tps: Option<f64>,
     pub reasoning_ms: Option<i64>,
+    /// From sending the request to the first delta (reasoning or answer).
+    pub ttft_ms: Option<i64>,
+    /// From sending the request to the first answer delta.
+    pub answer_ms: Option<i64>,
+    pub prompt_tps: Option<f64>,
+    pub prompt_ms: Option<i64>,
+    /// Prompt tokens processed for this reply (the rest came from cache).
+    pub prompt_n: Option<i64>,
+    pub draft_n: Option<i64>,
+    pub draft_accepted: Option<i64>,
+    /// Mode the reply was generated with; `None` if none was sent.
+    pub reasoning_mode: Option<ReasoningMode>,
+    /// `reasoning_budget_tokens` sent, if any.
+    pub reasoning_budget: Option<i64>,
     pub created_at: String,
     /// 1-based position among versions (siblings with the same parent).
     pub version: u32,
@@ -173,7 +200,8 @@ pub struct MessageView {
 
 const MESSAGE_COLUMNS: &str = "id, conversation_id, parent_id, role, content, reasoning, status, \
      finish_reason, error_code, model_label, prompt_tokens, completion_tokens, cached_tokens, \
-     ctx_size, decode_tps, reasoning_ms, created_at";
+     ctx_size, decode_tps, reasoning_ms, created_at, ttft_ms, answer_ms, prompt_tps, prompt_ms, \
+     prompt_n, draft_n, draft_accepted, reasoning_mode, reasoning_budget";
 
 fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageView> {
     let role = Role::parse(&row.get::<_, String>(3)?)?;
@@ -203,6 +231,15 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageView> {
         decode_tps: row.get(14)?,
         reasoning_ms: row.get(15)?,
         created_at: row.get(16)?,
+        ttft_ms: row.get(17)?,
+        answer_ms: row.get(18)?,
+        prompt_tps: row.get(19)?,
+        prompt_ms: row.get(20)?,
+        prompt_n: row.get(21)?,
+        draft_n: row.get(22)?,
+        draft_accepted: row.get(23)?,
+        reasoning_mode: mode_column(row, 24)?,
+        reasoning_budget: row.get(25)?,
         version: 1,
         version_count: 1,
         prev_version_id: None,
@@ -288,6 +325,22 @@ pub fn conversation(conn: &Connection, id: ConversationId) -> StoreResult<Conver
     )
     .optional()?
     .ok_or(StoreError::NotFound)
+}
+
+/// Remembers the mode chosen in a chat (used by its next requests).
+pub fn set_reasoning_mode(
+    conn: &Connection,
+    id: ConversationId,
+    mode: ReasoningMode,
+) -> StoreResult<ConversationSummary> {
+    let changed = conn.execute(
+        "UPDATE conversations SET reasoning_mode = ?2 WHERE id = ?1",
+        params![id, mode.as_str()],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    conversation(conn, id)
 }
 
 pub fn rename(
@@ -503,6 +556,10 @@ pub enum Exchange {
 pub struct ReplyMeta {
     pub model_label: String,
     pub ctx_size: Option<i64>,
+    /// The mode chosen in the chat, remembered on the conversation.
+    pub chosen_mode: ReasoningMode,
+    /// The mode actually sent (`None` if the server does not support modes).
+    pub sent_mode: Option<ReasoningMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -579,9 +636,20 @@ pub fn begin_exchange(
         }
     };
     tx.execute(
-        "INSERT INTO messages (conversation_id, parent_id, role, content, status, model_label, ctx_size)
-         VALUES (?1, ?2, 'assistant', '', 'streaming', ?3, ?4)",
-        params![conversation_id, user_id, meta.model_label, meta.ctx_size],
+        "INSERT INTO messages (conversation_id, parent_id, role, content, status, model_label, ctx_size,
+             reasoning_mode)
+         VALUES (?1, ?2, 'assistant', '', 'streaming', ?3, ?4, ?5)",
+        params![
+            conversation_id,
+            user_id,
+            meta.model_label,
+            meta.ctx_size,
+            meta.sent_mode.map(ReasoningMode::as_str)
+        ],
+    )?;
+    tx.execute(
+        "UPDATE conversations SET reasoning_mode = ?2 WHERE id = ?1",
+        params![conversation_id, meta.chosen_mode.as_str()],
     )?;
     let assistant_id = tx.last_insert_rowid();
     focus_in(&tx, conversation_id, assistant_id)?;
@@ -670,8 +738,11 @@ pub struct Outcome {
     pub finish_reason: Option<String>,
     pub error_code: Option<&'static str>,
     pub usage: Option<Usage>,
-    pub decode_tps: Option<f64>,
+    pub timings: Timings,
     pub reasoning_ms: Option<i64>,
+    pub ttft_ms: Option<i64>,
+    pub answer_ms: Option<i64>,
+    pub reasoning_budget: Option<i64>,
 }
 
 /// Final write of a reply; indexes it for search (leaves `streaming`).
@@ -682,7 +753,9 @@ pub fn finish(conn: &Connection, id: MessageId, outcome: &Outcome) -> StoreResul
     let changed = tx.execute(
         "UPDATE messages SET content = ?2, reasoning = ?3, status = ?4, finish_reason = ?5,
              error_code = ?6, prompt_tokens = ?7, completion_tokens = ?8, cached_tokens = ?9,
-             decode_tps = ?10, reasoning_ms = ?11,
+             decode_tps = ?10, reasoning_ms = ?11, ttft_ms = ?12, answer_ms = ?13,
+             prompt_tps = ?14, prompt_ms = ?15, prompt_n = ?16, draft_n = ?17,
+             draft_accepted = ?18, reasoning_budget = ?19,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?1 AND status = 'streaming'",
         params![
@@ -695,8 +768,16 @@ pub fn finish(conn: &Connection, id: MessageId, outcome: &Outcome) -> StoreResul
             usage.map(|u| u.prompt_tokens),
             usage.map(|u| u.completion_tokens),
             usage.and_then(|u| u.cached_tokens),
-            outcome.decode_tps,
+            outcome.timings.decode_tps,
             outcome.reasoning_ms,
+            outcome.ttft_ms,
+            outcome.answer_ms,
+            outcome.timings.prompt_tps,
+            outcome.timings.prompt_ms,
+            outcome.timings.prompt_n,
+            outcome.timings.draft_n,
+            outcome.timings.draft_accepted,
+            outcome.reasoning_budget,
         ],
     )?;
     if changed == 0 {
@@ -711,8 +792,45 @@ pub fn finish(conn: &Connection, id: MessageId, outcome: &Outcome) -> StoreResul
 /// History sent to the model for a reply: the branch from the root to the
 /// reply's user message, filtered by [`in_context`].
 pub fn history_for(conn: &Connection, assistant_id: MessageId) -> StoreResult<Vec<(Role, String)>> {
+    let parent = message(conn, assistant_id)?.parent_id;
+    chain_to(conn, parent)
+}
+
+/// The history an exchange would send, before anything is stored: lets the
+/// request be sized (reasoning budget, Р6) and refused without leaving a
+/// message behind. Mirrors `begin_exchange` + `history_for`.
+pub fn planned_history(conn: &Connection, exchange: &Exchange) -> StoreResult<Vec<(Role, String)>> {
+    match exchange {
+        Exchange::Send {
+            conversation_id,
+            text,
+        } => {
+            let mut history = match conversation_id {
+                Some(id) => active_history(conn, *id)?,
+                None => Vec::new(),
+            };
+            history.push((Role::User, text.clone()));
+            Ok(history)
+        }
+        Exchange::Edit {
+            user_message_id,
+            text,
+        } => {
+            let parent = message(conn, *user_message_id)?.parent_id;
+            let mut history = chain_to(conn, parent)?;
+            history.push((Role::User, text.clone()));
+            Ok(history)
+        }
+        Exchange::Regenerate {
+            assistant_message_id,
+        } => history_for(conn, *assistant_message_id),
+    }
+}
+
+/// Messages in context from the root down to `last` (inclusive).
+fn chain_to(conn: &Connection, last: Option<MessageId>) -> StoreResult<Vec<(Role, String)>> {
     let mut chain = Vec::new();
-    let mut current = message(conn, assistant_id)?.parent_id;
+    let mut current = last;
     while let Some(id) = current {
         if chain.len() as i64 >= MAX_DEPTH {
             return Err(StoreError::Conflict("branch too deep"));
@@ -897,6 +1015,8 @@ mod tests {
         ReplyMeta {
             model_label: "Bonsai 8K".into(),
             ctx_size: Some(8192),
+            chosen_mode: ReasoningMode::Normal,
+            sent_mode: Some(ReasoningMode::Normal),
         }
     }
 
@@ -915,8 +1035,14 @@ mod tests {
                     completion_tokens: 5,
                     cached_tokens: None,
                 }),
-                decode_tps: Some(50.0),
+                timings: Timings {
+                    decode_tps: Some(50.0),
+                    ..Timings::default()
+                },
                 reasoning_ms: None,
+                ttft_ms: None,
+                answer_ms: None,
+                reasoning_budget: None,
             },
         )
         .expect("finish")
@@ -1020,8 +1146,11 @@ mod tests {
                 finish_reason: None,
                 error_code: Some("CONNECTION_LOST"),
                 usage: None,
-                decode_tps: None,
+                timings: Timings::default(),
                 reasoning_ms: None,
+                ttft_ms: None,
+                answer_ms: None,
+                reasoning_budget: None,
             },
         )
         .expect("finish");

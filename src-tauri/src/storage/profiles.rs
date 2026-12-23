@@ -1,11 +1,11 @@
-//! Model profiles stored in SQLite (migration 0002).
+//! Model profiles stored in SQLite (migrations 0002, 0004).
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::StorageError;
-use crate::runtime::profile::ModelProfile;
+use crate::runtime::profile::{CacheType, ModelProfile};
 
-const COLUMNS: &str = "id, name, ctx_size, gpu_layers, parallel, cache_ram_mib, port";
+const COLUMNS: &str = "id, name, ctx_size, gpu_layers, parallel, cache_ram_mib, port, cache_type";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ModelProfile> {
     Ok(ModelProfile {
@@ -16,6 +16,12 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModelProfile> {
         parallel: row.get(4)?,
         cache_ram_mib: row.get(5)?,
         port: row.get(6)?,
+        cache_type: {
+            let value: String = row.get(7)?;
+            CacheType::parse(&value).ok_or_else(|| {
+                rusqlite::Error::InvalidColumnType(7, value, rusqlite::types::Type::Text)
+            })?
+        },
     })
 }
 
@@ -49,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn seeds_two_owner_profiles_with_identical_policy() {
+    fn seeds_two_owner_profiles_16k_with_q8_0_cache() {
         let profiles = list(&db()).expect("list");
         let summary: Vec<_> = profiles
             .iter()
@@ -61,14 +67,15 @@ mod tests {
                     p.parallel,
                     p.cache_ram_mib,
                     p.port,
+                    p.cache_type,
                 )
             })
             .collect();
         assert_eq!(
             summary,
             vec![
-                ("bonsai-8k", 8192, 99, 1, 0, 8080),
-                ("bonsai-16k", 16384, 99, 1, 0, 8080)
+                ("bonsai-8k", 8192, 99, 1, 0, 8080, CacheType::F16),
+                ("bonsai-16k", 16384, 99, 1, 0, 8080, CacheType::Q8_0)
             ]
         );
     }
@@ -86,6 +93,11 @@ mod tests {
             [],
         );
         assert!(result.is_err());
+        let result = conn.execute(
+            "UPDATE model_profiles SET cache_type = 'q4_0' WHERE id = 'bonsai-8k'",
+            [],
+        );
+        assert!(result.is_err(), "only measured cache types");
     }
 
     #[test]

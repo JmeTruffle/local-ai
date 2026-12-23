@@ -33,7 +33,13 @@ describe("chat IPC contract (shared with Rust tests)", () => {
     expect(parseActive(null)).toBeNull();
     expect(parseActive({ requestId: 0 })).toBeUndefined();
     expect(parseContextInfo(contract.chatContext)).toEqual(contract.chatContext);
-    expect(parseContextInfo({ limit: null, prompt: null })).toEqual({ limit: null, prompt: null });
+    const unknown = { limit: null, prompt: null, reasoning: null };
+    expect(parseContextInfo(unknown)).toEqual(unknown);
+    // Only known modes: a value the template would reject never reaches a request.
+    expect(parseContextInfo({ ...unknown, reasoning: { modes: ["xhigh"], budget: true } })).toBeNull();
+    expect(parseContextInfo({ ...unknown, reasoning: { modes: [] } })).toBeNull();
+    // The v0.4.0 draft shape is not accepted.
+    expect(parseContextInfo({ limit: 1, prompt: 1, reasoningModes: [] })).toBeNull();
     expect(parseContextInfo({ limit: 8192, prompt: -1 })).toBeNull();
     // The old shape (history and draft counted separately) is not accepted.
     expect(parseContextInfo({ limit: 8192, history: 82, draft: 5 })).toBeNull();

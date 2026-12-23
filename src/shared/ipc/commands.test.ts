@@ -12,11 +12,9 @@ describe("typed IPC facade", () => {
   });
 
   it("sends the exact command and arguments", async () => {
-    invokeMock.mockResolvedValue({ sidebarCollapsed: true, lastConversationId: null });
-    await expect(setSidebarCollapsed(true)).resolves.toEqual({
-      ok: true,
-      value: { sidebarCollapsed: true, lastConversationId: null },
-    });
+    const settings = { sidebarCollapsed: true, lastConversationId: null, defaultReasoningMode: "normal" };
+    invokeMock.mockResolvedValue(settings);
+    await expect(setSidebarCollapsed(true)).resolves.toEqual({ ok: true, value: settings });
     expect(invokeMock).toHaveBeenCalledWith("set_sidebar_collapsed", { collapsed: true });
   });
 

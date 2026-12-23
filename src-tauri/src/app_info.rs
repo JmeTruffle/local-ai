@@ -144,6 +144,7 @@ mod contract_tests {
         let settings = serde_json::to_value(Settings {
             sidebar_collapsed: true,
             last_conversation_id: Some(7),
+            default_reasoning_mode: crate::chat::reasoning::ReasoningMode::Deep,
         })
         .expect("settings");
         assert_eq!(settings, fixture("settings"));

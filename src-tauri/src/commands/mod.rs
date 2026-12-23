@@ -20,6 +20,8 @@ use crate::settings_service;
 use crate::state::AppState;
 use crate::storage::settings::Settings;
 use crate::storage::usage::{self, StorageUsage};
+use crate::telemetry::ResourcesSnapshot;
+use crate::telemetry::monitor::ResourceMonitor;
 use crate::updater::gate::MaintenanceGate;
 
 type SharedState = Arc<AppState>;
@@ -59,6 +61,17 @@ pub async fn set_sidebar_collapsed(
 ) -> Result<Settings, IpcError> {
     run_blocking(&state, move |s| {
         settings_service::set_sidebar_collapsed(s, collapsed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settings_set_default_reasoning_mode(
+    state: State<'_, SharedState>,
+    reasoning_mode: crate::chat::reasoning::ReasoningMode,
+) -> Result<Settings, IpcError> {
+    run_blocking(&state, move |s| {
+        settings_service::set_default_reasoning_mode(s, reasoning_mode)
     })
     .await
 }
@@ -268,6 +281,13 @@ pub async fn runtime_disconnect(
     Ok(supervisor.get()?.disconnect().await?)
 }
 
+/// The latest resource sample (`None` before the first one); later samples
+/// arrive as `resources` events.
+#[tauri::command]
+pub fn resources_snapshot(monitor: State<'_, ResourceMonitor>) -> Option<ResourcesSnapshot> {
+    monitor.latest()
+}
+
 #[tauri::command]
 pub async fn runtime_log_tail(
     supervisor: State<'_, SupervisorState>,
@@ -320,6 +340,7 @@ mod contract_tests {
                     parallel: 1,
                     cache_ram_mib: 0,
                     port: 8080,
+                    cache_type: crate::runtime::profile::CacheType::F16,
                 }],
                 active_profile_id: "bonsai-8k".into(),
                 autostart: false,

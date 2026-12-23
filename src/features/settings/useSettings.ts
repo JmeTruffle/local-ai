@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { setDefaultReasoningMode as setDefaultReasoningModeCommand } from "@/shared/ipc/chat";
 import { getSettings, setSidebarCollapsed as setSidebarCollapsedCommand } from "@/shared/ipc/commands";
-import type { IpcError, Settings } from "@/shared/ipc/dto";
+import type { IpcError, ReasoningMode, Settings } from "@/shared/ipc/dto";
 
 export type SettingsState =
   | { status: "loading" }
@@ -13,6 +14,8 @@ export type UseSettings = {
   reload: () => void;
   /** Shown at once; reverted with `saveError` if the backend refuses to store it. */
   setSidebarCollapsed: (collapsed: boolean) => void;
+  /** Applied when the backend confirms it; a refusal is shown as `saveError`. */
+  setDefaultReasoningMode: (mode: ReasoningMode) => void;
 };
 
 /**
@@ -83,5 +86,21 @@ export function useSettings(): UseSettings {
     })();
   }, []);
 
-  return { state, reload, setSidebarCollapsed };
+  const setDefaultReasoningMode = useCallback((mode: ReasoningMode) => {
+    void setDefaultReasoningModeCommand(mode).then((result) => {
+      setState((prev) => {
+        if (prev.status !== "ready") return prev;
+        // Only this field: a sidebar save may be in flight with its own value.
+        return result.ok
+          ? {
+              ...prev,
+              settings: { ...prev.settings, defaultReasoningMode: result.value.defaultReasoningMode },
+              saveError: null,
+            }
+          : { ...prev, saveError: result.error };
+      });
+    });
+  }, []);
+
+  return { state, reload, setSidebarCollapsed, setDefaultReasoningMode };
 }

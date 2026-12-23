@@ -25,7 +25,8 @@
   },
   "settings": {
     "sidebarCollapsed": true,
-    "lastConversationId": 7
+    "lastConversationId": 7,
+    "defaultReasoningMode": "deep"
   },
   "error": {
     "code": "INVALID_ARGUMENT",
@@ -52,7 +53,8 @@
           "gpuLayers": 99,
           "parallel": 1,
           "cacheRamMib": 0,
-          "port": 8080
+          "port": 8080,
+          "cacheType": "f16"
         }
       ],
       "activeProfileId": "bonsai-8k",
@@ -155,6 +157,7 @@
         "id": 3,
         "title": "Как устроен поиск",
         "titleIsAuto": true,
+        "reasoningMode": "normal",
         "createdAt": "2026-12-16T10:00:00.000Z",
         "updatedAt": "2026-12-16T10:05:00.000Z"
       }
@@ -185,6 +188,7 @@
       "id": 3,
       "title": "Как устроен поиск",
       "titleIsAuto": true,
+      "reasoningMode": "normal",
       "createdAt": "2026-12-16T10:00:00.000Z",
       "updatedAt": "2026-12-16T10:05:00.000Z"
     },
@@ -204,6 +208,15 @@
         "ctxSize": null,
         "decodeTps": null,
         "reasoningMs": null,
+        "ttftMs": null,
+        "answerMs": null,
+        "promptTps": null,
+        "promptMs": null,
+        "promptN": null,
+        "draftN": null,
+        "draftAccepted": null,
+        "reasoningMode": null,
+        "reasoningBudget": null,
         "createdAt": "2026-12-16T10:00:00.000Z",
         "version": 2,
         "versionCount": 2,
@@ -230,6 +243,15 @@
         "ctxSize": 8192,
         "decodeTps": 51.5,
         "reasoningMs": 1200,
+        "ttftMs": 240,
+        "answerMs": 1450,
+        "promptTps": 610.5,
+        "promptMs": 134,
+        "promptN": 82,
+        "draftN": null,
+        "draftAccepted": null,
+        "reasoningMode": "normal",
+        "reasoningBudget": 6058,
         "createdAt": "2026-12-16T10:00:01.000Z",
         "version": 1,
         "versionCount": 1,
@@ -248,6 +270,7 @@
       "id": 3,
       "title": "Как устроен поиск",
       "titleIsAuto": true,
+      "reasoningMode": "normal",
       "createdAt": "2026-12-16T10:00:00.000Z",
       "updatedAt": "2026-12-16T10:05:00.000Z"
     },
@@ -266,6 +289,15 @@
       "ctxSize": null,
       "decodeTps": null,
       "reasoningMs": null,
+      "ttftMs": null,
+      "answerMs": null,
+      "promptTps": null,
+      "promptMs": null,
+      "promptN": null,
+      "draftN": null,
+      "draftAccepted": null,
+      "reasoningMode": null,
+      "reasoningBudget": null,
       "createdAt": "2026-12-16T10:00:00.000Z",
       "version": 2,
       "versionCount": 2,
@@ -288,6 +320,15 @@
       "ctxSize": 8192,
       "decodeTps": null,
       "reasoningMs": null,
+      "ttftMs": 240,
+      "answerMs": 1450,
+      "promptTps": 610.5,
+      "promptMs": 134,
+      "promptN": 82,
+      "draftN": null,
+      "draftAccepted": null,
+      "reasoningMode": "normal",
+      "reasoningBudget": 6058,
       "createdAt": "2026-12-16T10:00:01.000Z",
       "version": 1,
       "versionCount": 1,
@@ -325,6 +366,15 @@
       "ctxSize": 8192,
       "decodeTps": 51.5,
       "reasoningMs": 1200,
+      "ttftMs": 240,
+      "answerMs": 1450,
+      "promptTps": 610.5,
+      "promptMs": 134,
+      "promptN": 82,
+      "draftN": null,
+      "draftAccepted": null,
+      "reasoningMode": "normal",
+      "reasoningBudget": 6058,
       "createdAt": "2026-12-16T10:00:01.000Z",
       "version": 1,
       "versionCount": 1,
@@ -352,6 +402,15 @@
       "ctxSize": 8192,
       "decodeTps": null,
       "reasoningMs": 1200,
+      "ttftMs": 240,
+      "answerMs": 1450,
+      "promptTps": 610.5,
+      "promptMs": 134,
+      "promptN": 82,
+      "draftN": null,
+      "draftAccepted": null,
+      "reasoningMode": "normal",
+      "reasoningBudget": 6058,
       "createdAt": "2026-12-16T10:00:01.000Z",
       "version": 1,
       "versionCount": 1,
@@ -371,6 +430,42 @@
   },
   "chatContext": {
     "limit": 8192,
-    "prompt": 87
+    "prompt": 87,
+    "reasoning": { "modes": ["fast", "normal", "deep"], "budget": true }
+  },
+  "resourcesSnapshot": {
+    "version": 1,
+    "takenAtMs": 1,
+    "cpuPercent": 12.5,
+    "memory": {
+      "totalBytes": 16000000000,
+      "availableBytes": 8000000000,
+      "commitOverRamBytes": 0,
+      "commitOverRamLimitBytes": 48000000000
+    },
+    "gpu": {
+      "unavailableReason": null,
+      "name": "GPU",
+      "vramUsedBytes": 7000000000,
+      "vramTotalBytes": 8000000000,
+      "utilPercent": 40,
+      "temperatureC": 55
+    },
+    "disks": [
+      {
+        "role": "model",
+        "mount": "Z:\\",
+        "availableBytes": 120000000000,
+        "totalBytes": 500000000000
+      }
+    ],
+    "app": {
+      "processCount": 5,
+      "privateBytes": 150000000,
+      "workingSetBytes": 300000000,
+      "diskReadBytesPerSec": 0,
+      "diskWriteBytesPerSec": 0
+    },
+    "server": null
   }
 }

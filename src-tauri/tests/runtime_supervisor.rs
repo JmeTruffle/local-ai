@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use local_ai_lib::runtime::ports;
 use local_ai_lib::runtime::preflight::IssueCode;
-use local_ai_lib::runtime::profile::{ModelProfile, ServerDirs};
+use local_ai_lib::runtime::profile::{CacheType, ModelProfile, ServerDirs};
 use local_ai_lib::runtime::supervisor::{
     CommandError, FailureCode, RuntimeSnapshot, RuntimeState, StartPhase, StartRequest, Supervisor,
     SupervisorConfig,
@@ -98,6 +98,7 @@ fn request(fx: &Fixture) -> StartRequest {
             parallel: 1,
             cache_ram_mib: 0,
             port: fx.port,
+            cache_type: CacheType::F16,
         },
         dirs: ServerDirs {
             work: fx.work_dir.clone(),
@@ -243,6 +244,8 @@ async fn start_reaches_ready_with_verified_server_and_stop_confirms_exit() {
     assert_eq!(endpoint.ctx_size, Some(8192));
     assert_eq!(endpoint.profile_id.as_deref(), Some("bonsai-8k"));
     assert!(endpoint.api_key.is_some());
+    // The build started, from its own `--version` (reasoning budget trust).
+    assert_eq!(endpoint.build_commit.as_deref(), Some("cefef7c9d"));
 
     let tail = sup.log_tail();
     assert!(
@@ -485,6 +488,10 @@ async fn external_server_is_detected_never_gets_the_key_and_survives_disconnect(
     assert!(
         endpoint.api_key.is_none(),
         "chat never sends our key to an external server"
+    );
+    assert_eq!(
+        endpoint.build_commit, None,
+        "an external build is not vouched for"
     );
     assert_eq!(endpoint.port, fx.port);
     assert_eq!(

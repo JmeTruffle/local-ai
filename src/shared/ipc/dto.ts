@@ -4,7 +4,17 @@
  * `contract.fixture.json`, which the Rust tests check too.
  */
 
-export type Settings = { sidebarCollapsed: boolean; lastConversationId: number | null };
+/** Reasoning modes (stage 4): «Быстрый», «Обычный», «Глубокий». */
+export const REASONING_MODES = ["fast", "normal", "deep"] as const;
+export type ReasoningMode = (typeof REASONING_MODES)[number];
+export const isReasoningMode = (value: unknown): value is ReasoningMode =>
+  typeof value === "string" && (REASONING_MODES as readonly string[]).includes(value);
+
+export type Settings = {
+  sidebarCollapsed: boolean;
+  lastConversationId: number | null;
+  defaultReasoningMode: ReasoningMode;
+};
 
 export type StorageUsage = {
   dataDir: string;
@@ -60,6 +70,8 @@ export const BACKEND_ERROR_CODES = [
   "SERVER_ERROR",
   "RESPONSE_INVALID",
   "RESPONSE_TOO_LARGE",
+  "REASONING_CHECK_FAILED",
+  "REASONING_LIMIT_UNSUPPORTED",
   "NOT_FOUND",
   "INTERNAL",
 ] as const;
@@ -92,7 +104,12 @@ export function parseSettings(value: unknown): Settings | null {
   if (!isRecord(value) || typeof value.sidebarCollapsed !== "boolean") return null;
   const last = value.lastConversationId;
   if (last !== null && !(typeof last === "number" && Number.isSafeInteger(last) && last > 0)) return null;
-  return { sidebarCollapsed: value.sidebarCollapsed, lastConversationId: last };
+  if (!isReasoningMode(value.defaultReasoningMode)) return null;
+  return {
+    sidebarCollapsed: value.sidebarCollapsed,
+    lastConversationId: last,
+    defaultReasoningMode: value.defaultReasoningMode,
+  };
 }
 
 const isCount = (value: unknown): value is number =>

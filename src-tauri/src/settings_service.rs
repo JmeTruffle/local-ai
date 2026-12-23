@@ -1,6 +1,7 @@
 //! Application service for settings: input validation and storage access,
 //! independent of Tauri so it can be tested directly.
 
+use crate::chat::reasoning::ReasoningMode;
 use crate::error::{ErrorCode, IpcError};
 use crate::state::AppState;
 use crate::storage::StorageError;
@@ -29,6 +30,19 @@ pub fn set_sidebar_collapsed(state: &AppState, collapsed: bool) -> Result<Settin
     storage
         .with_conn(|conn| {
             settings::save_sidebar_collapsed(conn, collapsed)?;
+            settings::load(conn)
+        })
+        .map_err(storage_error)
+}
+
+pub fn set_default_reasoning_mode(
+    state: &AppState,
+    mode: ReasoningMode,
+) -> Result<Settings, IpcError> {
+    let storage = state.storage().ok_or_else(unavailable)?;
+    storage
+        .with_conn(|conn| {
+            settings::save_default_reasoning_mode(conn, mode)?;
             settings::load(conn)
         })
         .map_err(storage_error)

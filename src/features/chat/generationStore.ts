@@ -22,7 +22,7 @@ import {
   startGeneration,
   type Started,
 } from "@/shared/ipc/chat";
-import type { IpcError } from "@/shared/ipc/dto";
+import type { IpcError, ReasoningMode } from "@/shared/ipc/dto";
 
 export type LiveGeneration = {
   /** Increases with every request started from this window. */
@@ -150,7 +150,11 @@ export function createGenerationStore(deps = { startGeneration, chatCancel, chat
     },
     busy: () => state.live !== null || state.detached !== null,
     /** Starts a request; resolves with the conversation id once stored. */
-    start: async (request: GenerationRequest): Promise<number | null> => {
+    start: async (
+      request: GenerationRequest,
+      mode: ReasoningMode,
+      allowUnlimited = false,
+    ): Promise<number | null> => {
       if (state.live !== null) return null;
       const own = ++token;
       set({
@@ -165,7 +169,7 @@ export function createGenerationStore(deps = { startGeneration, chatCancel, chat
           cancelRequested: false,
         },
       });
-      const result = await deps.startGeneration(request, onEvent(own));
+      const result = await deps.startGeneration(request, { mode, allowUnlimited }, onEvent(own));
       // `state` changed while awaiting (events, cancel); read it afresh.
       if (current().live?.token !== own) {
         // Already finished (events came first) or replaced.

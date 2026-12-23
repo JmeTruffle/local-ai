@@ -6,8 +6,10 @@ use std::sync::Arc;
 use tauri::State;
 use tauri::ipc::Channel;
 
+use crate::chat::reasoning::ReasoningMode;
 use crate::chat::service::{
-    ActiveGeneration, ChatEvent, ChatService, ContextInfo, EventSink, Opened, Started,
+    ActiveGeneration, ChatEvent, ChatService, ContextInfo, EventSink, Opened, ReasoningChoice,
+    Started,
 };
 use crate::chat::store::{
     BranchPage, ConversationId, ConversationPage, ConversationSummary, Exchange, ListCursor,
@@ -137,6 +139,8 @@ pub async fn chat_send(
     chat: State<'_, ChatState>,
     conversation_id: Option<ConversationId>,
     text: String,
+    reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     let conversation_id = conversation_id.map(positive_id).transpose()?;
@@ -145,6 +149,10 @@ pub async fn chat_send(
             Exchange::Send {
                 conversation_id,
                 text,
+            },
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
             },
             Arc::new(on_event),
         )
@@ -156,6 +164,8 @@ pub async fn chat_edit(
     chat: State<'_, ChatState>,
     user_message_id: MessageId,
     text: String,
+    reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     chat.get()?
@@ -163,6 +173,10 @@ pub async fn chat_edit(
             Exchange::Edit {
                 user_message_id: positive_id(user_message_id)?,
                 text,
+            },
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
             },
             Arc::new(on_event),
         )
@@ -173,12 +187,18 @@ pub async fn chat_edit(
 pub async fn chat_regenerate(
     chat: State<'_, ChatState>,
     assistant_message_id: MessageId,
+    reasoning_mode: ReasoningMode,
+    allow_unlimited_reasoning: bool,
     on_event: Channel<ChatEvent>,
 ) -> Result<Started, IpcError> {
     chat.get()?
         .start(
             Exchange::Regenerate {
                 assistant_message_id: positive_id(assistant_message_id)?,
+            },
+            ReasoningChoice {
+                mode: reasoning_mode,
+                allow_unlimited: allow_unlimited_reasoning,
             },
             Arc::new(on_event),
         )
@@ -209,12 +229,28 @@ pub async fn chat_context(
     chat: State<'_, ChatState>,
     conversation_id: Option<ConversationId>,
     draft: String,
+    reasoning_mode: ReasoningMode,
 ) -> Result<ContextInfo, IpcError> {
     if draft.len() > crate::chat::service::MAX_USER_MESSAGE_BYTES {
         return Err(invalid("Сообщение длиннее 256 КиБ"));
     }
     let conversation_id = conversation_id.map(positive_id).transpose()?;
-    chat.get()?.context(conversation_id, draft).await
+    chat.get()?
+        .context(conversation_id, draft, reasoning_mode)
+        .await
+}
+
+/// Remembers the reasoning mode chosen in a chat. The value is one of the
+/// enum's names (checked by deserialization).
+#[tauri::command]
+pub async fn chat_set_reasoning_mode(
+    chat: State<'_, ChatState>,
+    conversation_id: ConversationId,
+    reasoning_mode: ReasoningMode,
+) -> Result<ConversationSummary, IpcError> {
+    chat.get()?
+        .set_reasoning_mode(positive_id(conversation_id)?, reasoning_mode)
+        .await
 }
 
 /// Opens an http(s) link from a reply in the default browser, after the

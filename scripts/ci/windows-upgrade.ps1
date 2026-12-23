@@ -112,7 +112,7 @@ try {
   # 5b. v0.3.0 data format (migration 0003, chats): the chat tables are in the kept
   #     database (added by the update when -First is v0.2.1). A reply left "streaming"
   #     by a crash becomes "interrupted" on the next start, its saved text intact.
-  if ((Sql $db 'PRAGMA user_version') -ne '3') { throw 'chat migration not applied by the update' }
+  if ((Sql $db 'PRAGMA user_version') -ne '4') { throw 'chat and metrics migrations not applied by the update' }
   # From v0.2.x (schema 2) the update migrates and keeps a copy of the old database first.
   if ($schemaBefore -eq '2' -and -not (Test-Path "$newDir\data\backups\local-ai.sqlite3.v2.bak")) { throw 'no backup of the v2 database before the chat migration' }
   Sql $db "INSERT INTO conversations(id, title, title_source) VALUES (1, 'Проверка обновления', 'auto');
@@ -122,6 +122,11 @@ try {
   StartAndStop (AppExe $newDir).FullName "$newDir\data\webview\EBWebView"
   if ((Sql $db "SELECT status || '|' || content FROM messages WHERE id = 2") -ne 'interrupted|Частичный ответ') { throw 'interrupted reply not recovered after restart' }
   if ((Setting $db 'ci.update_marker') -ne 'kept') { throw 'settings lost after the chat migration' }
+
+  # 5c. v0.4.0 data format (migration 0004): replies stored before it keep their text and
+  #     get empty metrics; the 8K profile keeps the f16 KV cache, 16K moves to q8_0.
+  if ((Sql $db "SELECT ifnull(ttft_ms, 'none') || '|' || ifnull(reasoning_mode, 'none') FROM messages WHERE id = 2") -ne 'none|none') { throw 'old reply got metrics it never had' }
+  if ((Sql $db "SELECT group_concat(id || '=' || cache_type, ',') FROM (SELECT id, cache_type FROM model_profiles ORDER BY sort_order)") -ne 'bonsai-8k=f16,bonsai-16k=q8_0') { throw 'profiles changed unexpectedly by migration 0004' }
 
   # 6. Deleting the new data on purpose does not bring back the old copy.
   Remove-Item -Recurse -Force "$newDir\data"

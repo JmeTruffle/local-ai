@@ -6,12 +6,54 @@ import type { IpcError } from "@/shared/ipc/dto";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Mono, Section, SettingRow } from "@/shared/ui/layout";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Switch } from "@/shared/ui/switch";
+
+import { REASONING_MODE_INFO } from "@/features/chat/reasoningModes";
+import { REASONING_MODES } from "@/shared/ipc/dto";
 
 import { formatGib, isActive, modelName } from "@/features/runtime/format";
 import type { UseRuntime } from "@/features/runtime/useRuntime";
 
-export function ModelSettingsSection({ rt }: { rt: UseRuntime }) {
+import type { UseSettings } from "./useSettings";
+
+function DefaultModeRow({ settings }: { settings: UseSettings }) {
+  if (settings.state.status !== "ready") return null;
+  const { defaultReasoningMode } = settings.state.settings;
+  return (
+    <SettingRow
+      label="Режим рассуждений по умолчанию"
+      description="Для новых чатов. В чате режим меняется кнопкой в поле ввода и запоминается для этого чата."
+    >
+      <Select
+        value={defaultReasoningMode}
+        onValueChange={(value) => {
+          const mode = REASONING_MODES.find((m) => m === value);
+          if (mode) settings.setDefaultReasoningMode(mode);
+        }}
+      >
+        <SelectTrigger aria-label="Режим рассуждений по умолчанию" className="min-w-36">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {REASONING_MODES.map((mode) => (
+            <SelectItem key={mode} value={mode}>
+              {REASONING_MODE_INFO[mode].label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingRow>
+  );
+}
+
+export function ModelSettingsSection({
+  rt,
+  settings: appSettings,
+}: {
+  rt: UseRuntime;
+  settings: UseSettings;
+}) {
   const [openError, setOpenError] = useState<IpcError | null>(null);
   const { view } = rt;
   if (view.status === "loading") return <p className="text-caption text-muted-foreground">Загрузка…</p>;
@@ -89,6 +131,11 @@ export function ModelSettingsSection({ rt }: { rt: UseRuntime }) {
           <SettingRow label="Запускать модель при старте приложения" htmlFor="autostart">
             <Switch id="autostart" checked={settings.autostart} onCheckedChange={rt.setAutostart} />
           </SettingRow>
+        </div>
+      </Section>
+      <Section title="Чат">
+        <div>
+          <DefaultModeRow settings={appSettings} />
         </div>
       </Section>
       <Section title="Журналы">

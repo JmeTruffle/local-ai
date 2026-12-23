@@ -8,9 +8,10 @@ use serde::Serialize;
 use super::install::Install;
 use super::process::ProbeCommand;
 
-/// Policy shared by both v0.2.0 profiles (owner decision 2026-12-15): all
-/// layers on GPU, one slot, MTP off, Flash Attention on, f16 KV cache,
-/// vision projector on CPU, `--fit off`, prompt cache in RAM disabled.
+/// Policy shared by the profiles (owner decisions 2026-12-15 and 2026-12-22):
+/// all layers on GPU, one slot, MTP off, Flash Attention on, vision projector
+/// on CPU, `--fit off`, prompt cache in RAM disabled. The KV cache type is
+/// per profile: f16 for 8K, q8_0 for 16K (measured, docs/STAGE4_RESEARCH.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProfile {
@@ -21,6 +22,32 @@ pub struct ModelProfile {
     pub parallel: u32,
     pub cache_ram_mib: u32,
     pub port: u16,
+    pub cache_type: CacheType,
+}
+
+/// KV cache data type, the same for K and V. Only measured values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheType {
+    F16,
+    Q8_0,
+}
+
+impl CacheType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::F16 => "f16",
+            Self::Q8_0 => "q8_0",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "f16" => Some(Self::F16),
+            "q8_0" => Some(Self::Q8_0),
+            _ => None,
+        }
+    }
 }
 
 pub const HOST: &str = "127.0.0.1";
@@ -192,8 +219,14 @@ pub fn build_launch(
     push("--gpu-layers", Some(&text(profile.gpu_layers.to_string())));
     push("--parallel", Some(&text(profile.parallel.to_string())));
     push("--flash-attn", Some(OsStr::new("on")));
-    push("--cache-type-k", Some(OsStr::new("f16")));
-    push("--cache-type-v", Some(OsStr::new("f16")));
+    push(
+        "--cache-type-k",
+        Some(OsStr::new(profile.cache_type.as_str())),
+    );
+    push(
+        "--cache-type-v",
+        Some(OsStr::new(profile.cache_type.as_str())),
+    );
     push("--fit", Some(OsStr::new("off")));
     push(
         "--cache-ram",
@@ -242,6 +275,7 @@ mod tests {
             parallel: 1,
             cache_ram_mib: 0,
             port: 8080,
+            cache_type: CacheType::F16,
         }
     }
 
@@ -311,6 +345,31 @@ mod tests {
         );
         // MTP stays off: no speculative decoding flags at all.
         assert!(!args.iter().any(|a| a.starts_with("--spec")));
+    }
+
+    #[test]
+    fn cache_type_of_the_profile_goes_to_k_and_v() {
+        let (_dir, install) = fixture_install();
+        let key = ApiKey::generate().expect("key");
+        let mut q8 = profile();
+        q8.cache_type = CacheType::Q8_0;
+        let spec = build_launch(
+            &install,
+            &q8,
+            &key,
+            base_command(&install, &test_dirs(), hostile_env),
+        );
+        let args = args_text(&spec);
+        assert_eq!(
+            value_after(&args, "--cache-type-k").as_deref(),
+            Some("q8_0")
+        );
+        assert_eq!(
+            value_after(&args, "--cache-type-v").as_deref(),
+            Some("q8_0")
+        );
+        let help = include_str!("../../tests/fixtures/llama-server-help-b12368.txt");
+        assert!(help.contains("q8_0"), "b12368 accepts q8_0");
     }
 
     #[test]

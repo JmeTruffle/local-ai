@@ -18,7 +18,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::client::{ChatClient, ClientError, MAX_REPLY_BYTES, StreamItem, Target};
+use super::client::{
+    ChatClient, ClientError, MAX_REPLY_BYTES, Reasoning, StreamItem, Target, Timings,
+};
+use super::reasoning::{self, ReasoningMode};
 use super::store::{
     self, Begun, ConversationId, Exchange, MessageId, MessageView, Outcome, ReplyMeta, Role,
     Status, StoreError, Usage,
@@ -98,8 +101,34 @@ pub struct ContextInfo {
     /// The prompt that sending now would make: the active branch as it is
     /// sent to the model (finished, cancelled and interrupted replies with
     /// text) plus the draft as the new user message, with the generation
-    /// prompt. Without a draft, the branch alone.
+    /// prompt. Without a draft, the branch alone. Counted with the mode
+    /// asked for, as it would be sent.
     pub prompt: Option<i64>,
+    /// What the server supports; `None` while it is unknown (no server, or
+    /// the check failed and will be repeated).
+    pub reasoning: Option<ReasoningSupport>,
+}
+
+/// Reasoning support of the current server (section 6.1, Р6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReasoningSupport {
+    /// Modes the template accepts; empty: no switcher, requests go without
+    /// a mode, as in v0.3.0.
+    pub modes: Vec<ReasoningMode>,
+    /// `reasoning_budget_tokens` is trusted: a checked build of a server we
+    /// started, with a known n_ctx. Otherwise a mode that reasons is
+    /// unlimited and short room needs consent.
+    pub budget: bool,
+}
+
+/// The reasoning part of a send request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReasoningChoice {
+    pub mode: ReasoningMode,
+    /// The user agreed to reason without a working limit on short room
+    /// (Р6). Ignored when the budget works.
+    pub allow_unlimited: bool,
 }
 
 struct Slot {
@@ -109,18 +138,21 @@ struct Slot {
     cancel: watch::Sender<bool>,
 }
 
-/// The last exact count: runtime generation and the messages counted.
+/// The last exact count: runtime generation, mode and the messages counted.
 /// Keyed by the messages themselves, so any change of the branch, of a
 /// reply's text or status (streaming -> finished, cancelled, failed) or of
 /// the draft is a different key; a new runtime generation (other model or
-/// profile) too.
-type PromptKey = (u64, Vec<(Role, String)>);
+/// profile) or another mode (the template differs) too.
+type PromptKey = (u64, Option<ReasoningMode>, Vec<(Role, String)>);
 
 #[derive(Default)]
 struct CountCache {
     prompt: Option<(PromptKey, i64)>,
     /// runtime generation -> n_ctx of an external server.
     external_ctx: Option<(u64, Option<i64>)>,
+    /// runtime generation -> modes the template accepts. Only definite
+    /// answers are kept; a failed check is repeated.
+    modes: Option<(u64, Vec<ReasoningMode>)>,
 }
 
 pub struct ChatService {
@@ -138,6 +170,9 @@ pub struct ChatService {
     /// Set by `shutdown`: no new requests while the app exits.
     closing: AtomicBool,
     counts: Mutex<CountCache>,
+    /// Tests only: treat any server as the checked build (the fake one is
+    /// external): its budget is trusted and a mode rejection is a failure.
+    trust_any_budget: bool,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> IpcError {
@@ -223,7 +258,12 @@ struct Reply {
     reasoning: String,
     finish_reason: Option<String>,
     usage: Option<Usage>,
-    decode_tps: Option<f64>,
+    timings: Timings,
+    /// When the request was sent; TTFT and time to answer count from here.
+    sent_at: Option<Instant>,
+    ttft_ms: Option<i64>,
+    answer_ms: Option<i64>,
+    reasoning_budget: Option<i64>,
     reasoning_started: Option<Instant>,
     reasoning_ms: Option<i64>,
     pending_content: String,
@@ -233,6 +273,16 @@ struct Reply {
 
 impl Reply {
     fn add(&mut self, content: Option<String>, reasoning: Option<String>) -> Result<(), IpcError> {
+        let since_sent = || {
+            self.sent_at
+                .and_then(|at| i64::try_from(at.elapsed().as_millis()).ok())
+        };
+        if self.ttft_ms.is_none() {
+            self.ttft_ms = since_sent();
+        }
+        if content.is_some() && self.answer_ms.is_none() {
+            self.answer_ms = since_sent();
+        }
         if let Some(reasoning) = reasoning {
             self.reasoning_started.get_or_insert_with(Instant::now);
             self.reasoning.push_str(&reasoning);
@@ -285,6 +335,8 @@ struct Job {
     request_id: u64,
     assistant_id: MessageId,
     endpoint: Endpoint,
+    mode: Option<ReasoningMode>,
+    budget: Option<i64>,
     active: watch::Receiver<Option<u64>>,
     cancelled: watch::Receiver<bool>,
     sink: Arc<dyn EventSink>,
@@ -321,7 +373,9 @@ impl ChatService {
     ) -> Result<Arc<Self>, String> {
         let client =
             ChatClient::new().map_err(|e| format!("Не удалось создать HTTP-клиент чата: {e}"))?;
-        Ok(Self::with_client(state, supervisor, gate, notice, client))
+        Ok(Self::with_client(
+            state, supervisor, gate, notice, client, false,
+        ))
     }
 
     pub(crate) fn with_client(
@@ -330,6 +384,7 @@ impl ChatService {
         gate: Arc<MaintenanceGate>,
         notice: NoticeFn,
         client: ChatClient,
+        trust_any_budget: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             state,
@@ -342,6 +397,7 @@ impl ChatService {
             idle: watch::channel(true).0,
             closing: AtomicBool::new(false),
             counts: Mutex::new(CountCache::default()),
+            trust_any_budget,
         })
     }
 
@@ -438,6 +494,7 @@ impl ChatService {
     pub async fn start(
         self: &Arc<Self>,
         exchange: Exchange,
+        choice: ReasoningChoice,
         sink: Arc<dyn EventSink>,
     ) -> Result<Started, IpcError> {
         validate(&exchange)?;
@@ -476,9 +533,14 @@ impl ChatService {
         };
         let (endpoint, active) = self.endpoint().await?;
         let ctx_size = self.ctx_size(&endpoint).await;
+        let (sent_mode, budget) = self
+            .plan_reasoning(&endpoint, ctx_size, &exchange, choice)
+            .await?;
         let meta = ReplyMeta {
             model_label: self.model_label(&endpoint).await,
             ctx_size,
+            chosen_mode: choice.mode,
+            sent_mode,
         };
         let begun = self
             .blocking(move |conn| store::begin_exchange(conn, &exchange, &meta))
@@ -508,6 +570,8 @@ impl ChatService {
                     request_id,
                     assistant_id,
                     endpoint,
+                    mode: sent_mode,
+                    budget,
                     active,
                     cancelled,
                     sink,
@@ -523,6 +587,8 @@ impl ChatService {
             request_id,
             assistant_id,
             endpoint,
+            mode,
+            budget,
             mut active,
             mut cancelled,
             sink,
@@ -534,7 +600,7 @@ impl ChatService {
             End::Cancelled
         } else {
             tokio::select! {
-                end = self.stream(request_id, assistant_id, &endpoint, &mut reply, sink.as_ref()) => end,
+                end = self.stream(request_id, assistant_id, (&endpoint, mode, budget), &mut reply, sink.as_ref()) => end,
                 _ = cancelled.wait_for(|c| *c) => End::Cancelled,
                 _ = active.wait_for(|a| *a != Some(generation)) => End::RuntimeStopped,
             }
@@ -562,8 +628,11 @@ impl ChatService {
             finish_reason: reply.finish_reason.take(),
             error_code: error_code.map(code_name),
             usage: reply.usage.take(),
-            decode_tps: reply.decode_tps,
+            timings: std::mem::take(&mut reply.timings),
             reasoning_ms: reply.reasoning_ms,
+            ttft_ms: reply.ttft_ms,
+            answer_ms: reply.answer_ms,
+            reasoning_budget: reply.reasoning_budget,
         };
         let (message, error) = match self
             .blocking(move |conn| store::finish(conn, assistant_id, &outcome))
@@ -586,7 +655,7 @@ impl ChatService {
         self: &Arc<Self>,
         request_id: u64,
         assistant_id: MessageId,
-        endpoint: &Endpoint,
+        (endpoint, mode, budget): (&Endpoint, Option<ReasoningMode>, Option<i64>),
         reply: &mut Reply,
         sink: &dyn EventSink,
     ) -> End {
@@ -601,7 +670,10 @@ impl ChatService {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
-        let mut stream = match self.client.stream(target, &history).await {
+        reply.reasoning_budget = budget;
+        reply.sent_at = Some(Instant::now());
+        let request = Reasoning { mode, budget };
+        let mut stream = match self.client.stream(target, &history, request).await {
             Ok(stream) => stream,
             Err(err) => return End::Failed(client_error(&err)),
         };
@@ -622,9 +694,9 @@ impl ChatService {
                         }
                     }
                     Ok(Some(StreamItem::Finish { reason })) => reply.finish_reason = Some(reason),
-                    Ok(Some(StreamItem::Usage { usage, decode_tps })) => {
+                    Ok(Some(StreamItem::Usage { usage, timings })) => {
                         reply.usage = Some(usage);
-                        reply.decode_tps = decode_tps;
+                        reply.timings = timings;
                     }
                     Ok(Some(StreamItem::End) | None) => return End::Completed,
                     Err(err) => return End::Failed(client_error(&err)),
@@ -686,14 +758,21 @@ impl ChatService {
         self: &Arc<Self>,
         conversation_id: Option<ConversationId>,
         draft: String,
+        mode: ReasoningMode,
     ) -> Result<ContextInfo, IpcError> {
         let Ok((endpoint, _)) = self.endpoint().await else {
             return Ok(ContextInfo {
                 limit: None,
                 prompt: None,
+                reasoning: None,
             });
         };
         let limit = self.ctx_size(&endpoint).await;
+        let reasoning = self.reasoning_support(&endpoint, limit).await.ok();
+        let sent_mode = reasoning
+            .as_ref()
+            .filter(|support| !support.modes.is_empty())
+            .map(|_| mode);
         let mut messages = match conversation_id {
             None => Vec::new(),
             Some(id) => {
@@ -707,17 +786,189 @@ impl ChatService {
         let prompt = if messages.is_empty() {
             Some(0)
         } else {
-            self.count_prompt(&endpoint, messages).await
+            self.count_prompt(&endpoint, sent_mode, messages).await
         };
-        Ok(ContextInfo { limit, prompt })
+        Ok(ContextInfo {
+            limit,
+            prompt,
+            reasoning,
+        })
+    }
+
+    /// Mode and budget a request goes with (section 6, Р6), decided before
+    /// anything is stored so a refusal leaves no message behind:
+    /// - a failed capability check refuses: sending without the mode would
+    ///   fall back to the template's default reasoning, with no limit;
+    /// - a mode that reasons with a trusted budget needs the exact prompt
+    ///   size; if it cannot be counted, the request is refused rather than
+    ///   sized as an empty prompt;
+    /// - without a trusted budget it goes unlimited, and on short or unknown
+    ///   room only with the user's consent.
+    async fn plan_reasoning(
+        self: &Arc<Self>,
+        endpoint: &Endpoint,
+        n_ctx: Option<i64>,
+        exchange: &Exchange,
+        choice: ReasoningChoice,
+    ) -> Result<(Option<ReasoningMode>, Option<i64>), IpcError> {
+        let support = self.reasoning_support(endpoint, n_ctx).await?;
+        if support.modes.is_empty() {
+            return Ok((None, None));
+        }
+        let mode = choice.mode;
+        if !mode.reasons() || (!support.budget && choice.allow_unlimited) {
+            return Ok((Some(mode), None));
+        }
+        let planned = exchange.clone();
+        let history = self
+            .blocking(move |conn| store::planned_history(conn, &planned))
+            .await?;
+        let prompt = self.count_prompt(endpoint, Some(mode), history).await;
+        match (support.budget, n_ctx, prompt) {
+            (true, Some(n_ctx), Some(prompt)) => {
+                Ok((Some(mode), Some(reasoning::budget(n_ctx, prompt))))
+            }
+            (true, _, _) => Err(error(
+                ErrorCode::ReasoningCheckFailed,
+                "Не удалось посчитать размер запроса, поэтому нельзя задать лимит рассуждения. \
+                 Повторите отправку или выберите режим «Быстрый»",
+            )),
+            (false, n_ctx, prompt) if reasoning::unlimited_needs_consent(n_ctx, prompt) => {
+                Err(error(
+                    ErrorCode::ReasoningLimitUnsupported,
+                    "Сервер не поддерживает лимит рассуждения, а места в контексте мало: \
+                     рассуждение может занять его целиком",
+                ))
+            }
+            (false, _, _) => Ok((Some(mode), None)),
+        }
+    }
+
+    /// Reasoning support, checked once per runtime generation without
+    /// generating (section 6.1): every mode must template with HTTP 200 and
+    /// the three prompts must differ, otherwise the server ignores the field
+    /// and no mode is offered. The budget is trusted only for a build of
+    /// ours that was checked by generating (`reasoning::budget_verified`)
+    /// and with a known n_ctx. A server that cannot be reached gives an
+    /// error and is checked again next time.
+    async fn reasoning_support(
+        &self,
+        endpoint: &Endpoint,
+        n_ctx: Option<i64>,
+    ) -> Result<ReasoningSupport, IpcError> {
+        let budget = n_ctx.is_some()
+            && (self.trust_any_budget
+                || reasoning::budget_verified(endpoint.build_commit.as_deref()));
+        let cached = self
+            .lock_counts()
+            .modes
+            .as_ref()
+            .filter(|(generation, _)| *generation == endpoint.generation)
+            .map(|(_, modes)| modes.clone());
+        if let Some(modes) = cached {
+            return Ok(ReasoningSupport { modes, budget });
+        }
+        let target = Target {
+            port: endpoint.port,
+            api_key: endpoint.api_key.as_deref(),
+        };
+        let failed = || {
+            error(
+                ErrorCode::ReasoningCheckFailed,
+                "Не удалось проверить, какие режимы рассуждения поддерживает сервер. \
+                 Повторите отправку",
+            )
+        };
+        let probe = [(Role::User, "ping".to_owned())];
+        // The checked build with the Bonsai template supports every mode, so
+        // anything else there is a failure, never "no modes": without a mode
+        // the template would reason by its default, with no limit.
+        let trusted =
+            self.trust_any_budget || reasoning::budget_verified(endpoint.build_commit.as_deref());
+        // The template must work without the field first: then an error with
+        // a mode is about the mode, not a busy or broken server.
+        match self.client.apply_template(target, &probe, None).await {
+            Ok(_) => {}
+            Err(ClientError::Server {
+                status: 404 | 501, ..
+            }) if !trusted => {
+                // No `/apply-template` at all: a definite "no modes".
+                self.lock_counts().modes = Some((endpoint.generation, Vec::new()));
+                return Ok(ReasoningSupport {
+                    modes: Vec::new(),
+                    budget,
+                });
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "reasoning capability check failed");
+                return Err(failed());
+            }
+        }
+        let mut prompts = Vec::new();
+        for mode in ReasoningMode::ALL {
+            match self.probe_mode(target, &probe, mode).await {
+                ModeProbe::Prompt(prompt) => prompts.push(prompt),
+                ModeProbe::Rejected(reason) if !trusted => {
+                    tracing::info!(%reason, "reasoning modes not supported by the template");
+                    break;
+                }
+                ModeProbe::Rejected(reason) | ModeProbe::Failed(reason) => {
+                    tracing::warn!(%reason, "reasoning capability check failed");
+                    return Err(failed());
+                }
+            }
+        }
+        let distinct = prompts.len() == ReasoningMode::ALL.len()
+            && prompts[0] != prompts[1]
+            && prompts[1] != prompts[2]
+            && prompts[0] != prompts[2];
+        let modes = if distinct {
+            ReasoningMode::ALL.to_vec()
+        } else if trusted {
+            tracing::warn!("reasoning modes do not change the template on the checked build");
+            return Err(failed());
+        } else {
+            Vec::new()
+        };
+        self.lock_counts().modes = Some((endpoint.generation, modes.clone()));
+        Ok(ReasoningSupport { modes, budget })
+    }
+
+    /// One mode of the capability check. The template rejecting the value
+    /// (HTTP 400, 422 or 500, or an answer that is not a prompt) is taken as
+    /// definite only if it repeats: a single HTTP 500 may be a hiccup of a
+    /// working server. Anything else (no connection, timeout, busy) is a
+    /// failure to be checked again later.
+    async fn probe_mode(
+        &self,
+        target: Target<'_>,
+        probe: &[(Role, String)],
+        mode: ReasoningMode,
+    ) -> ModeProbe {
+        let mut last = String::new();
+        for _ in 0..2 {
+            match self.client.apply_template(target, probe, Some(mode)).await {
+                Ok(prompt) => return ModeProbe::Prompt(prompt),
+                Err(
+                    err @ (ClientError::Server {
+                        status: 400 | 422 | 500,
+                        ..
+                    }
+                    | ClientError::Invalid(_)),
+                ) => last = err.to_string(),
+                Err(err) => return ModeProbe::Failed(err.to_string()),
+            }
+        }
+        ModeProbe::Rejected(last)
     }
 
     async fn count_prompt(
         &self,
         endpoint: &Endpoint,
+        mode: Option<ReasoningMode>,
         messages: Vec<(Role, String)>,
     ) -> Option<i64> {
-        let key = (endpoint.generation, messages);
+        let key = (endpoint.generation, mode, messages);
         if let Some((cached, tokens)) = &self.lock_counts().prompt
             && *cached == key
         {
@@ -727,10 +978,19 @@ impl ChatService {
             port: endpoint.port,
             api_key: endpoint.api_key.as_deref(),
         };
-        let tokens = self.client.count_prompt(target, &key.1).await.ok()?;
+        let tokens = self.client.count_prompt(target, &key.2, mode).await.ok()?;
         self.lock_counts().prompt = Some((key, tokens));
         Some(tokens)
     }
+}
+
+/// Outcome of checking one reasoning mode against the template.
+enum ModeProbe {
+    Prompt(String),
+    /// The template rejected the value twice.
+    Rejected(String),
+    /// The check itself did not work.
+    Failed(String),
 }
 
 /// A conversation opened in the chat page.
@@ -879,6 +1139,15 @@ impl ChatService {
             })
             .await?;
         self.open(conversation_id, None).await
+    }
+
+    pub async fn set_reasoning_mode(
+        self: &Arc<Self>,
+        conversation_id: ConversationId,
+        mode: ReasoningMode,
+    ) -> Result<store::ConversationSummary, IpcError> {
+        self.read(move |conn| store::set_reasoning_mode(conn, conversation_id, mode))
+            .await
     }
 
     pub async fn rename(

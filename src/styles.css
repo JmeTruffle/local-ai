@@ -202,3 +202,18 @@
     color: var(--destructive);
   }
 }
+
+/*
+ * Chat column (stage 4, plan section 7): 768 px, 880 px from a 1280 px chat
+ * area, 960 px from 1600 px. Measured on the chat area (`@container/chat`),
+ * not the window, so a collapsed sidebar counts too.
+ */
+@utility max-w-chat {
+  max-width: 48rem;
+  @container chat (min-width: 80rem) {
+    max-width: 55rem;
+  }
+  @container chat (min-width: 100rem) {
+    max-width: 60rem;
+  }
+}
